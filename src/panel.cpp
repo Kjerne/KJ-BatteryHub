@@ -8,6 +8,7 @@
 #include "i18n.h"
 #include "memory_trim.h"
 #include "theme.h"
+#include "ui_dialog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -57,7 +58,7 @@ std::vector<Setting> g_sets;
 RECT g_body{};
 
 enum class H {
-    None, Tab, Pin, Gear, Refresh, Device, HistDevice, Period, Page, Toggle, Select, Button, Drop,
+    None, Tab, Pin, Gear, Minimize, Close, Refresh, Device, HistDevice, Period, Page, Toggle, Select, Button, Drop,
     Clear, Custom, Window, Support, Thumb, Actions, Chart, Export
 };
 struct Hit {
@@ -325,7 +326,7 @@ int Wrap(const std::wstring& text, RECT r, const TextStyle& st, bool draw = true
 }
 
 // ---- icons (24 x 24 line drawings, 2 units wide) -----------------------------------------------
-enum class Icon { Battery, Pin, Gear, Refresh, Chevron, Check };
+enum class Icon { Battery, Pin, Gear, Refresh, Chevron, Check, Minimize, Close };
 
 void DrawIcon(Icon icon, float x, float y, float size, COLORREF c) {
     const float k = size / 24.0f;
@@ -372,12 +373,20 @@ void DrawIcon(Icon icon, float x, float y, float size, COLORREF c) {
         case Icon::Check:
             Stroke({ at(5, 12.5f), at(10, 17.5f), at(19.5f, 7) }, 3 * k, c);
             break;
+        case Icon::Minimize:
+            Stroke({ at(5, 12), at(19, 12) }, w, c);
+            break;
+        case Icon::Close:
+            Stroke({ at(6, 6), at(18, 18) }, w, c);
+            Stroke({ at(18, 6), at(6, 18) }, w, c);
+            break;
     }
 }
 
 void AddHit(const RECT& r, H kind, int index = -1) {
     RECT v = r;
-    if (kind != H::Tab && kind != H::Pin && kind != H::Gear && kind != H::Refresh && kind != H::Drop) {
+    if (kind != H::Tab && kind != H::Pin && kind != H::Gear && kind != H::Minimize && kind != H::Close && kind != H::Refresh &&
+        kind != H::Drop) {
         // inside the scrolling body: only the visible part counts
         IntersectRect(&v, &r, &g_body);
         if (IsRectEmpty(&v)) return;
@@ -1281,14 +1290,19 @@ void Draw(int W, int H) {
                                                              (GetGValue(kSurface) << 8) | GetBValue(kSurface));
     const int pad = P(14);
     const int right = W - pad;
-    // header: battery glyph, name, device count, pin and settings buttons
+    // header: battery glyph, name, device count, pin, settings, minimize and close buttons
     int y = P(12);
     const int headH = P(22);
     DrawIcon(Icon::Battery, (float)pad, y + (headH - F(16)) / 2, F(16), kAccent);
     const TextStyle brand{ 11, true, kMuted, 0.6f };
-    Text(L"KJ-BATTERYHUB", RECT{ pad + P(24), y, right - P(160), y + headH }, brand);
+    Text(L"KJ-BATTERYHUB", RECT{ pad + P(24), y, right - P(220), y + headH }, brand);
     const int box = P(22);
-    const int gearX = right - box, pinX = gearX - P(8) - box;
+    const int closeX = right - box, minX = closeX - P(4) - box;
+    const int gearX = minX - P(12) - box, pinX = gearX - P(8) - box;
+    IconButton(Icon::Close, closeX, y, 14, false, Hovered(H::Close));
+    g_hits.push_back({ RECT{ closeX, y, closeX + box, y + box }, H::Close, -1 });
+    IconButton(Icon::Minimize, minX, y, 14, false, Hovered(H::Minimize));
+    g_hits.push_back({ RECT{ minX, y, minX + box, y + box }, H::Minimize, -1 });
     IconButton(Icon::Gear, gearX, y, 14, g_tab == Tab::Settings, Hovered(H::Gear));
     g_hits.push_back({ RECT{ gearX, y, gearX + box, y + box }, H::Gear, -1 });
     IconButton(Icon::Pin, pinX, y, 14, g_pinned, Hovered(H::Pin));
@@ -1297,7 +1311,7 @@ void Draw(int W, int H) {
     for (const auto& d : g_devs) connected += d.connected ? 1 : 0;
     const std::wstring count = connected == 1 ? std::wstring(T(L"1 device"))
                                               : TF(L"{count} devices", { { L"count", std::to_wstring(connected) } });
-    Text(count, RECT{ pad + P(130), y, pinX - P(8), y + headH }, { 11, false, kMuted }, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    Text(count, RECT{ pad + P(118), y, pinX - P(8), y + headH }, { 11, false, kMuted }, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     y += headH + P(10);
     FillRect(RECT{ pad, y, right, y + 1 }, kOutline);
     y += 1 + P(10);
@@ -1461,9 +1475,29 @@ void Guarded(F&& f) {
 
 void OpenActions(const std::wstring& key, POINT client);
 
+// "X" in the header, like F1DockTimers: Yes quits the app, Minimize only hides the panel (the app keeps
+// running), No does nothing.
+void AskClose() {
+    enum : int { kYes = 101, kNo = 102, kMinimize = 103 };
+    g_busy = true;
+    const int clicked = ui::Ask(g_wnd, T(L"Close KJ-BatteryHub"), L"",
+                                T(L"Close KJ-BatteryHub? The taskbar levels, tray icons and battery alerts stop too."),
+                                { { T(L"Yes"), kYes }, { T(L"Minimize only"), kMinimize }, { T(L"No"), kNo } }, kMinimize, kNo,
+                                ui::Icon::Question);
+    g_busy = false;
+    if (clicked == kYes) {
+        Hide();
+        if (g_host.quit) g_host.quit();
+    } else if (clicked == kMinimize) {
+        Hide();
+    }
+}
+
 void Click(const Hit& h, POINT screen) {
     switch (h.kind) {
         case H::Tab: SetTab(static_cast<Tab>(h.index)); break;
+        case H::Minimize: Hide(); break;
+        case H::Close: AskClose(); break;
         case H::Gear: SetTab(g_tab == Tab::Settings ? Tab::Devices : Tab::Settings); break;
         case H::Pin:
             g_pinned = !g_pinned;

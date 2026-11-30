@@ -172,8 +172,9 @@ int main() {
     live = connected(ctx);
     assert(live.size() == 1 && live[0].via == L"USB cable" && live[0].percent == 64);
 
-    // An ATK cable whose id is not listed is recognised by its product string.
-    ctx = Poll({atk(0x1300, L"ATK A9 PLUS 3.0")});
+    // An ATK cable whose id is not listed is recognised by its product string. (12AA: an id no driver and no
+    // kysona_not_compx.h entry claims; 1300 is a BitMouse product there.)
+    ctx = Poll({atk(0x12AA, L"ATK A9 PLUS 3.0")});
     live = connected(ctx);
     assert(live.size() == 1 && live[0].via == L"USB cable" && live[0].percent == 64);
 

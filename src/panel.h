@@ -52,6 +52,7 @@ struct Host {
     std::function<std::wstring()> footer;                        // "Updated 14:02"
     std::function<void()> refresh;                               // read the batteries now
     std::function<void(const std::wstring& key, bool custom)> historyWindow;  // the larger history window
+    std::function<void()> quit;                                  // "Close KJ-BatteryHub?" answered Yes
 };
 
 void Init(HINSTANCE inst, const Host& host);

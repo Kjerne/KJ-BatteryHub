@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cwctype>
 #include <map>
 
 namespace {
@@ -200,6 +201,50 @@ std::wstring ContainerOf(const std::wstring& path) {
 
 std::wstring HidContainer(const std::wstring& path) { return ContainerOf(path); }
 
+namespace {
+
+// Charging state from the USB HID Battery System page (0x85) in the report that carried the level
+// (PR #632): 0x44 Charging, 0x45 Discharging, 0x46 Fully Charged, 0xD0 AC Present, declared either as
+// buttons or as 1-bit / 8-bit values. Devices without these usages are left as not charging.
+void ReadHidCharge(HIDP_REPORT_TYPE type, PHIDP_PREPARSED_DATA pp, std::vector<BYTE>& report, DeviceStatus& s) {
+    bool charging = false, full = false, ac = false, discharging = false;
+    PCHAR buf = (PCHAR)report.data();
+    ULONG len = (ULONG)report.size();
+    ULONG max = HidP_MaxUsageListLength(type, 0x85, pp);
+    if (max) {
+        std::vector<USAGE> on(max);
+        ULONG count = max;
+        if (HidP_GetUsages(type, 0x85, 0, on.data(), &count, pp, buf, len) == HIDP_STATUS_SUCCESS) {
+            for (ULONG i = 0; i < count; i++) {
+                charging |= on[i] == 0x44;
+                discharging |= on[i] == 0x45;
+                full |= on[i] == 0x46;
+                ac |= on[i] == 0xD0;
+            }
+        }
+    }
+    USHORT n = 0;
+    if (HidP_GetValueCaps(type, nullptr, &n, pp) == HIDP_STATUS_BUFFER_TOO_SMALL && n) {
+        std::vector<HIDP_VALUE_CAPS> vc(n);
+        if (HidP_GetValueCaps(type, vc.data(), &n, pp) == HIDP_STATUS_SUCCESS) {
+            for (const auto& v : vc) {
+                USAGE u = v.IsRange ? v.Range.UsageMin : v.NotRange.Usage;
+                if (v.UsagePage != 0x85 || (u != 0x44 && u != 0x45 && u != 0x46 && u != 0xD0)) continue;
+                ULONG val = 0;
+                if (HidP_GetUsageValue(type, 0x85, v.LinkCollection, u, &val, pp, buf, len) != HIDP_STATUS_SUCCESS || !val) continue;
+                charging |= u == 0x44;
+                discharging |= u == 0x45;
+                full |= u == 0x46;
+                ac |= u == 0xD0;
+            }
+        }
+    }
+    s.full = full;
+    s.charging = charging || full || (ac && !discharging);
+}
+
+}  // namespace
+
 void PollGenericHid(PollContext& ctx) {
     // Drawing tablets and pen displays (any collection on the Digitizers page 0D) are never read:
     // polling one for a battery report flipped the Y axis of an XP-Pen Deco Fun S (issue #232).
@@ -219,6 +264,7 @@ void PollGenericHid(PollContext& ctx) {
         if (!HidD_GetPreparsedData(h, &pp)) { CloseHandle(h); continue; }
 
         int pct = -1;
+        DeviceStatus s;
         for (HIDP_REPORT_TYPE type : { HidP_Feature, HidP_Input }) {
             USHORT n = type == HidP_Feature ? c.caps.NumberFeatureValueCaps : c.caps.NumberInputValueCaps;
             USHORT len = type == HidP_Feature ? c.featLen() : c.inLen();
@@ -242,13 +288,13 @@ void PollGenericHid(PollContext& ctx) {
                 if (percentQuirk) pct = (int)val;
                 else if (v.LogicalMax > v.LogicalMin) pct = Clamp100((int)(((LONG)val - v.LogicalMin) * 100 / (v.LogicalMax - v.LogicalMin)));
                 else if (val <= 100) pct = (int)val;
+                if (pct >= 0) ReadHidCharge(type, pp, buf, s);
             }
             if (pct >= 0) break;
         }
         HidD_FreePreparsedData(pp);
         CloseHandle(h);
         if (pct < 0) continue;
-        DeviceStatus s;
         s.name = HidProduct(c);
         if (s.name.empty()) s.name = L"Wireless device";
         s.key = L"hid:" + Hex4(c.vid) + L":" + Hex4(c.pid);
@@ -393,7 +439,78 @@ void PollBluetooth(PollContext& ctx) {
                 s.kind = DeviceKind::Headset;
             }
         }
+        if (s.kind == DeviceKind::Gamepad) s.btContainer = cid;
         ctx.out.push_back(s);
         ctx.btContainers.insert(cid);
+    }
+}
+
+namespace {
+
+bool IsBluetoothHid(const std::wstring& path) {
+    std::wstring p = path;
+    for (auto& ch : p) ch = (wchar_t)towlower(ch);
+    return p.find(L"{00001124-0000-1000-8000-00805f9b34fb}") != std::wstring::npos ||
+           p.find(L"{00001812-0000-1000-8000-00805f9b34fb}") != std::wstring::npos;
+}
+
+// The path hash the PlayStation and Switch Pro drivers put at the end of their keys.
+std::wstring PathHash(const std::wstring& path) {
+    UINT h = 2166136261u;
+    for (wchar_t ch : path) { h ^= ch; h *= 16777619u; }
+    return std::to_wstring(h);
+}
+
+bool NotBluetoothVia(const std::wstring& via) {
+    std::wstring v = via;
+    for (auto& ch : v) ch = (wchar_t)towlower(ch);
+    for (const wchar_t* w : { L"2.4", L"usb", L"receiver", L"dongle", L"adapter" })
+        if (v.find(w) != std::wstring::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+// For "Disconnect idle Bluetooth controllers": links each listed game controller to the Bluetooth
+// gamepad collection it is read from, by the HID path hash in its key (PlayStation, Switch Pro), else
+// by vendor id when exactly one listed controller and one Bluetooth controller share it (Xbox pads via
+// Windows.Gaming.Input, 8BitDo, ...). Anything ambiguous stays untagged and is never disconnected.
+void TagBluetoothControllers(PollContext& ctx) {
+    struct Pad { std::wstring container, hash; USHORT vid; };
+    std::vector<Pad> pads;
+    for (const auto& c : ctx.colls) {
+        if (c.page() != 0x01 || (c.usage() != 0x04 && c.usage() != 0x05) || !IsBluetoothHid(c.path)) continue;
+        std::wstring cont = ContainerOf(c.path);
+        if (!cont.empty()) pads.push_back({ cont, PathHash(c.path), c.vid });
+    }
+    if (pads.empty()) return;
+    std::set<std::wstring> used;
+    for (const auto& s : ctx.out)
+        if (!s.btContainer.empty()) used.insert(s.btContainer);
+    auto untagged = [&](const DeviceStatus& s) {
+        return s.kind == DeviceKind::Gamepad && s.connected && !s.unsupported && s.btContainer.empty() && !NotBluetoothVia(s.via);
+    };
+    for (auto& s : ctx.out) {
+        if (!untagged(s)) continue;
+        size_t colon = s.key.rfind(L':');
+        if (colon == std::wstring::npos) continue;
+        std::wstring tail = s.key.substr(colon + 1);
+        for (const auto& p : pads)
+            if (p.hash == tail && !used.count(p.container)) {
+                s.btContainer = p.container;
+                used.insert(p.container);
+                break;
+            }
+    }
+    for (auto& s : ctx.out) {
+        if (!untagged(s) || !s.vid) continue;
+        int listed = 0;
+        for (const auto& o : ctx.out) listed += untagged(o) && o.vid == s.vid;
+        std::set<std::wstring> conts;
+        for (const auto& p : pads)
+            if (p.vid == s.vid && !used.count(p.container)) conts.insert(p.container);
+        if (listed != 1 || conts.size() != 1) continue;
+        s.btContainer = *conts.begin();
+        used.insert(s.btContainer);
     }
 }

@@ -4,6 +4,7 @@
 #include "update_apply.h"
 #include "update_signature.h"
 #include "i18n.h"
+#include "ui_dialog.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -51,7 +52,7 @@ HWND DialogOwner(HWND owner) {
 void ShowMessage(HWND owner, const wchar_t* text) {
     if (dialogOpen || shuttingDown) return;
     dialogOpen = true;
-    MessageBoxW(DialogOwner(owner), T(text), T(L"BatteryHub update"), MB_OK | MB_ICONINFORMATION);
+    ui::Message(DialogOwner(owner), T(text), T(L"KJ-BatteryHub update"), MB_OK | MB_ICONINFORMATION);
     dialogOpen = false;
 }
 
@@ -277,7 +278,7 @@ void Tick(HWND owner) {
             manual = false;
             if (!completed.success) ShowMessage(owner, lastError.c_str());
             else if (!known.tag.empty()) ShowAvailable(owner);
-            else ShowMessage(owner, L"BatteryHub is up to date.");
+            else ShowMessage(owner, L"KJ-BatteryHub is up to date.");
         }
     }
     if (Official() && automatic && operation == Operation::Idle && GetTickCount64() - started >= 30000 && schedule.Due(Now()))
@@ -521,9 +522,9 @@ void DownloadAndInstall(HWND owner) {
     config.hwndParent = DialogOwner(owner);
     config.dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER;
     config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
-    config.pszWindowTitle = T(L"BatteryHub update");
+    config.pszWindowTitle = T(L"KJ-BatteryHub update");
     config.pszMainInstruction = T(L"Downloading and verifying the update");
-    config.pszContent = T(L"BatteryHub will close briefly while the update is installed.");
+    config.pszContent = T(L"KJ-BatteryHub will close briefly while the update is installed.");
     config.pfCallback = DownloadDialog;
     config.lpCallbackData = reinterpret_cast<LONG_PTR>(&state);
     HRESULT dialogResult = TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
@@ -552,22 +553,15 @@ void ShowAvailable(HWND owner) {
                            TF(L"Available version: {version}", { { L"version", Widen(known.tag) } });
     if (!installed.valid)
         content += std::wstring(L"\n\n") + T(L"This is a portable or unregistered copy. Download the portable ZIP from the release page.");
-    TASKDIALOG_BUTTON buttons[3] = {
-        { 100, T(L"Download and install") }, { 101, T(L"Release notes") }, { IDCANCEL, T(L"Later") }
-    };
-    TASKDIALOGCONFIG config{ sizeof(config) };
-    config.hwndParent = DialogOwner(owner);
-    config.pszWindowTitle = T(L"BatteryHub update");
-    config.pszMainInstruction = T(L"A new version is available");
-    config.pszContent = content.c_str();
-    config.pButtons = installed.valid ? buttons : buttons + 1;
-    config.cButtons = installed.valid ? 3 : 2;
-    config.nDefaultButton = IDCANCEL;
-    int clicked = IDCANCEL;
+    std::vector<ui::Button> buttons;
+    if (installed.valid) buttons.push_back({ T(L"Download and install"), 100 });
+    buttons.push_back({ T(L"Release notes"), 101 });
+    buttons.push_back({ T(L"Later"), IDCANCEL });
     dialogOpen = true;
-    HRESULT status = TaskDialogIndirect(&config, &clicked, nullptr, nullptr);
+    const int clicked = ui::Ask(DialogOwner(owner), T(L"KJ-BatteryHub update"), T(L"A new version is available"), content, buttons,
+                                IDCANCEL, IDCANCEL, ui::Icon::Info);
     dialogOpen = false;
-    if (SUCCEEDED(status) && !shuttingDown) {
+    if (!shuttingDown) {
         if (clicked == 101) ShellExecuteW(owner, L"open", Widen(known.page).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (clicked == 100) DownloadAndInstall(owner);
     }

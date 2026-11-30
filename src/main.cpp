@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <functional>
+#include <memory>
 #include <cwchar>
 #include <cwctype>
 #include <map>
@@ -29,6 +31,9 @@
 #include "alert_rules.h"
 #include "devices.h"
 #include "battery_history.h"
+#include "battery_intelligence.h"
+#include "dashboard.h"
+#include "coarse_level.h"
 #include "charge_estimate.h"
 #include "i18n.h"
 #include "json_output.h"
@@ -37,6 +42,14 @@
 #include "status_json.h"
 #include "refresh_policy.h"
 #include "memory_trim.h"
+#include "device_prefs.h"
+#include "icon_image.h"
+#include "headset_settings.h"
+#include "drivers/headsetcontrol.h"
+#include "drivers/hidpp_events.h"
+#include "hid_listener.h"
+#include "controller_idle.h"
+#include "controller_idle_model.h"
 #include "report.h"
 #include "rename_dialog.h"
 #include "offset_dialog.h"
@@ -46,12 +59,18 @@
 #include "app_version.h"
 #include "update_win.h"
 #include "update_apply.h"
+#include "ui_dialog.h"
+
+void SetAutoDetectEnabled(bool on);  // src/drivers/autodetect.cpp
 
 namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
+constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
+constexpr UINT WM_IDLE_DISCONNECTED = WM_APP + 6;  // lParam: new IdleNotice (a controller was disconnected)
+constexpr UINT WM_HSC_RESULT = WM_APP + 40;   // a headset setting finished; lParam: hsc::ApplyResult* (deleted here)
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -71,6 +90,7 @@ enum MenuId : UINT {
     ID_BRAND_COLORS, ID_STACKED, ID_SHOW_DISCONNECTED, ID_RECORD_HISTORY, ID_DIM_SLEEPING,
     ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_RING_STYLE, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CARD, ID_HOVER_CHART, ID_TRAY_DEVICE_ICONS, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER,
     ID_OPEN_HISTORY, ID_CLICK_HISTORY, ID_FORK_PAGE, ID_FOLLOW_WINDHAWK,
+    ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD, ID_REPORT_BUG, ID_AUTO_DETECT,
     ID_PLACE_AUTO, ID_PLACE_TOP, ID_PLACE_TRAY, ID_PLACE_BOTTOM,  // "Position on a vertical taskbar"
     ID_CHART_DAYS_FIRST = 800,  // "Card chart period": ID_CHART_DAYS_FIRST + index in kChartDays
     ID_KEEP_DAYS_FIRST = 820,   // "Keep battery history": ID_KEEP_DAYS_FIRST + index in kKeepDays
@@ -86,8 +106,19 @@ enum MenuId : UINT {
 enum DeviceCmd : UINT {
     DEV_TOGGLE, DEV_LEFT, DEV_RIGHT, DEV_RENAME, DEV_RESET_NAME, DEV_HISTORY,
     DEV_ALERT_FIRST = 6, DEV_ALERT_DEFAULT = DEV_ALERT_FIRST + 8, DEV_ALERT_OFF, DEV_FORGET, DEV_COLOR, DEV_COLOR_RESET,
-    DEV_STRIDE = 20
+    DEV_DASHBOARD, DEV_BATTERY_ONLY, DEV_RESET_MEASUREMENTS, DEV_ICON_FILE, DEV_ICON_BUILTIN, DEV_SEPARATE, DEV_NO_IDLE,
+    DEV_WARN_FIRST = 32,  // DEV_WARN_FIRST + 0..6: kWarnLevels ("Red at or below")
+    DEV_JOIN_FIRST = 64,  // DEV_JOIN_FIRST + 0..63: another device to join with
+    DEV_STRIDE = 128
 };
+constexpr UINT ID_DISPLAYFUSION = 340;  // "Also on DisplayFusion taskbars"
+constexpr UINT ID_HEADSET_CONTROLS = 900, ID_AFTER_APPS = 901, ID_RING_CROWDED = 902;
+constexpr UINT ID_HEIGHT_FIRST = 910;   // "Height on the taskbar": ID_HEIGHT_FIRST + index in HEIGHT_OFFSETS
+constexpr UINT ID_IDLE_OFF = 920, ID_IDLE_FIRST = 921;  // "Disconnect idle Bluetooth controllers": off, controller_idle::kIntervals
+// A headset's settings: ID_HSC_FIRST + device index * kSlotCount + headset_settings slot (first 64 devices).
+constexpr UINT ID_HSC_FIRST = 0xE000, HSC_MAX_DEVICES = 64;
+// "Red at or below" levels; 15 is the default.
+const int kWarnLevels[] = { 50, 40, 30, 20, 15, 10, 5 };
 
 const wchar_t* kAppName = L"BatteryHub";
 const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -98,6 +129,13 @@ const wchar_t* kSettingsKey = APP_KEY;
 HINSTANCE g_inst;
 HWND g_hwnd;
 HANDLE g_refreshEvt, g_stopEvt, g_worker;
+// Push-event emitters (PR #535): a Logitech mouse switched on behind a receiver that stays plugged in
+// produces no Windows event, so without them it would only show up at the next poll.
+std::vector<std::unique_ptr<IEventSource>> g_sources;
+struct WindowRefreshSink final : IRefreshSink {
+    // Called on a listener thread: hand it to the window, which debounces it like a USB change.
+    void RequestRefresh(std::uint32_t delayMs) override { PostMessageW(g_hwnd, WM_DEVICE_EVENT, 0, (LPARAM)delayMs); }
+} g_refreshSink;
 UINT g_taskbarCreatedMsg;
 bool g_lightTaskbar;
 bool g_myFinder = false;  // widget mode on MyDockFinder's bar instead of the taskbar (PR #251)
@@ -112,6 +150,11 @@ bool g_recordHistory = true;  // save readings for "Battery history..." (menu op
 bool g_clickHistory = true;   // left-click a device (strip or tray icon) opens its history; right-click: the menu
 int g_chargeLimit = 0;        // "Notify when charged to" 80/85/90%, 0 = off (the default)
 bool g_shortRuntimeAlert = true;  // "charge today" notification when the time-to-empty is under 12 h (menu option)
+bool g_chargedAlert = true;   // "fully charged" notification (PR #3946)
+bool g_tieredAlerts = true;   // extra low-battery warnings at 10% and 5% (PR #3946)
+bool g_headsetControls = false;  // "Headset controls (HeadsetControl)": per-headset settings (off by default)
+bool g_autoDetect = false;  // "Try to read unknown devices": shared protocol families on unclaimed devices (off by default)
+bool g_displayFusionBars = false;  // also on DisplayFusion's taskbars (off by default)
 bool g_hoverCard = true;       // card when the mouse rests on a device (off: plain tooltip)
 bool g_hoverChart = true;      // chart in that card
 constexpr int kChartDays[] = { 1, 7, 14, 30 };
@@ -157,6 +200,11 @@ const int POSITION_OFFSETS[] = { 0, 40, 80, 120, 160, 200 };
 widget::VerticalPlace g_verticalPlace = widget::VerticalPlace::Auto;  // column position on a left / right taskbar
 bool g_farLeft = false;      // widget at the left end of the taskbar instead of next to the clock (menu option)
 bool g_beforeApps = false;   // widget just left of the taskbar apps (menu option, PR #760)
+bool g_afterApps = false;    // widget just right of the last taskbar app ("next to the icons")
+bool g_ringWhenCrowded = true;  // the narrower ring style while the widget would cover task buttons
+int g_heightOffset = 0;      // "Height on the taskbar": DPI-independent pixels, - up / + down
+const int HEIGHT_OFFSETS[] = { -15, -10, -5, 0, 5, 10, 15 };
+void RefreshSoon(UINT ms);
 bool g_keepMouseLastKnown = false;  // with "Hide last known", still show mice (menu option, PR #1422)
 bool g_brandColors = false;  // off by default; known brands get their color (Razer green, Logitech blue, ...)
 constexpr int kGlowSteps[] = { 0, 50, 100, 160, 230 };  // "Glow behind colored icons", percent of the default
@@ -169,6 +217,8 @@ bool g_demo = false;         // --demo (see DemoDevices)
 std::wstring g_panelShots;   // --panel-shots <folder>
 std::wstring g_stripShot;    // --strip-shot <file.bmp>
 std::wstring g_updatedAt;    // "14:02", when the last poll finished (the panel's footer)
+bool g_trace = false;        // --trace: one line per poll in %TEMP%\kj-batteryhub-trace.log (PR #303)
+std::atomic<long> g_lastCount{ 0 };  // devices in the previous poll, to spot one that went missing
 
 // Battery tracking: when each device was last charged and roughly how long it was awake since.
 // One REG_BINARY value per device key under HKCU\Software\KJ-BatteryHub\ChargeTracker.
@@ -187,6 +237,8 @@ struct TrayEntry {
     ULONGLONG lastReadingTick = 0;  // last confirmed battery sample (PR #2143), for "Last reading: 5 min ago"
     bool added = false;
     bool lowWarned = false;
+    bool chargedWarned = false;  // "fully charged" already shown during this charge (PR #3946)
+    int missStreak = 0;      // consecutive polls the device was missing from (PR #303)
     bool limitWarned = false;  // "unplug at 80%" already shown during this charge
     bool shortWarned = false;  // "charge today" already shown during this discharge
     charge::Tracker charge;    // readings of the current charge, for "full in ~40 min"
@@ -197,7 +249,7 @@ struct TrayEntry {
 };
 std::map<std::wstring, TrayEntry> g_entries;
 std::vector<std::wstring> g_unsupported;  // seen wireless mice / keyboards without a battery driver, menu only (PR #2463)
-std::map<std::wstring, bool> g_alertLatches;  // survive transient removal of a device
+std::map<std::wstring, alerts::LowLatch> g_alertLatches;  // survive transient removal of a device
 bool g_alertIconAdded = false;  // short-lived tray icon for widget-mode notifications
 bool g_placeholder = false;
 HICON g_placeholderIcon = nullptr;
@@ -513,6 +565,21 @@ bool LoadFarLeft() { return LoadBoolSetting(L"WidgetFarLeft", false); }
 void SaveFarLeft(bool on) { SaveBoolSetting(L"WidgetFarLeft", on); }
 bool LoadBeforeApps() { return LoadBoolSetting(L"WidgetBeforeApps", false); }
 void SaveBeforeApps(bool on) { SaveBoolSetting(L"WidgetBeforeApps", on); }
+bool LoadAfterApps() { return LoadBoolSetting(L"WidgetAfterApps", false); }
+void SaveAfterApps(bool on) { SaveBoolSetting(L"WidgetAfterApps", on); }
+bool LoadRingWhenCrowded() { return LoadBoolSetting(L"RingWhenCrowded", true); }
+void SaveRingWhenCrowded(bool on) { SaveBoolSetting(L"RingWhenCrowded", on); }
+// Signed, stored as a DWORD: negative moves the content up.
+int LoadHeightOffset() {
+    DWORD v = 0, sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"TaskbarOffsetY", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
+        return 0;
+    return std::clamp((int)v, -40, 40);
+}
+void SaveHeightOffset(int px) {
+    DWORD v = (DWORD)px;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"TaskbarOffsetY", REG_DWORD, &v, sizeof(v));
+}
 bool LoadBrandColors() { return LoadBoolSetting(L"BrandColors", false); }
 void SaveBrandColors(bool on) { SaveBoolSetting(L"BrandColors", on); }
 bool LoadTrackSince() { return LoadBoolSetting(L"TrackSinceCharge", false); }
@@ -700,17 +767,18 @@ DevColor ColorFor(const DeviceStatus& s) {
 }
 
 // glyph != 0: the device's symbol with the level as the bar, instead of the number (option, PR #1632).
-HICON IconFor(int pct, bool charging, bool dim, const DevColor& color, wchar_t glyph = 0) {
+HICON IconFor(int pct, bool charging, bool dim, const DevColor& color, wchar_t glyph = 0, int low = LOW_BATTERY,
+              const std::wstring& label = {}) {
     Rgb fg = Foreground();
     BrandColor bc = g_lightTaskbar ? color.light : color.dark;
     Rgb bar = charging        ? Rgb{ 0, 170, 255 }
-            : pct <= LOW_BATTERY ? Rgb{ 232, 32, 48 }
+            : pct <= low      ? Rgb{ 232, 32, 48 }
             : pct <= 30       ? Rgb{ 255, 150, 0 }
             : color.on        ? Rgb{ bc.r, bc.g, bc.b }
                               : Rgb{ 30, 190, 90 };
-    Rgb text = (!charging && pct >= 0 && pct <= LOW_BATTERY) ? Rgb{ 240, 50, 60 } : fg;
+    Rgb text = (!charging && pct >= 0 && pct <= low) ? Rgb{ 240, 50, 60 } : fg;
     if (glyph) return RenderIcon(std::wstring(1, glyph), pct, fg, bar, dim, true);
-    std::wstring t = pct < 0 ? L"?" : std::to_wstring(pct);
+    std::wstring t = !label.empty() ? label : pct < 0 ? L"?" : std::to_wstring(pct);
     return RenderIcon(t, pct, text, bar, dim);
 }
 
@@ -798,7 +866,7 @@ std::wstring StatusText(const TrayEntry& e, bool brief = false) {
     if (s.asleep) t += std::wstring(L", ") + T(L"asleep");
     if (!s.note.empty() && s.percent < 0) t += std::wstring(L", ") + T(s.note);
     if (brief) {
-        if (g_trackEmpty && g_recordHistory && !s.charging && !s.full) {
+        if (g_trackEmpty && g_recordHistory && !device_prefs::BatteryOnly(s.key) && !s.charging && !s.full) {
             std::wstring left = battery_history::TimeToEmpty(s.key);
             if (!left.empty()) t += L", " + TF(L"{time} to empty", { { L"time", left } });
         }
@@ -810,7 +878,7 @@ std::wstring StatusText(const TrayEntry& e, bool brief = false) {
         if (g_trackSince) t += L", " + TF(L"{time} since charge", { { L"time", Duration(age) } });
         if (g_trackAwake) t += L", " + TF(L"~{time} awake", { { L"time", Duration(c.awakeSec) } });
     }
-    if (g_trackEmpty && g_recordHistory && !s.charging && !s.full) {
+    if (g_trackEmpty && g_recordHistory && !device_prefs::BatteryOnly(s.key) && !s.charging && !s.full) {
         std::wstring left = battery_history::TimeToEmpty(s.key);  // the "Battery history" estimate
         if (!left.empty()) t += L", " + TF(L"{time} to empty", { { L"time", left } });
     }
@@ -827,7 +895,7 @@ void TraySetVersion(UINT uid) {
 }
 
 bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wchar_t* infoTitle = nullptr,
-              const std::wstring& info = L"") {
+              const std::wstring& info = L"", DWORD infoFlags = NIIF_WARNING) {
     NOTIFYICONDATAW nid{ sizeof(nid) };
     nid.hWnd = g_hwnd;
     nid.uID = uid;
@@ -839,7 +907,7 @@ bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wc
         nid.uFlags |= NIF_INFO;
         CopyTip(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), infoTitle);
         CopyTip(nid.szInfo, ARRAYSIZE(nid.szInfo), info);
-        nid.dwInfoFlags = NIIF_WARNING;
+        nid.dwInfoFlags = infoFlags;
     }
     bool ok = Shell_NotifyIconW(msg, &nid) != FALSE;
     if (ok && msg == NIM_ADD) TraySetVersion(uid);
@@ -850,9 +918,9 @@ bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wc
 // NIM_ADD can time out and report failure although the icon was added, and NIM_MODIFY fails for an icon
 // the shell no longer has, so each one falls back to the other.
 bool TrayShow(bool added, UINT uid, HICON icon, const std::wstring& tip, const wchar_t* infoTitle = nullptr,
-              const std::wstring& info = L"") {
-    if (TrayCall(added ? NIM_MODIFY : NIM_ADD, uid, icon, tip, infoTitle, info)) return true;
-    if (!TrayCall(added ? NIM_ADD : NIM_MODIFY, uid, icon, tip, infoTitle, info)) return false;
+              const std::wstring& info = L"", DWORD infoFlags = NIIF_WARNING) {
+    if (TrayCall(added ? NIM_MODIFY : NIM_ADD, uid, icon, tip, infoTitle, info, infoFlags)) return true;
+    if (!TrayCall(added ? NIM_ADD : NIM_MODIFY, uid, icon, tip, infoTitle, info, infoFlags)) return false;
     if (!added) TraySetVersion(uid);
     return true;
 }
@@ -877,9 +945,26 @@ void ShowNotification(TrayEntry& e, const std::wstring& title, const std::wstrin
     if (g_alertIconAdded) SetTimer(g_hwnd, TIMER_ALERT_ICON, 60 * 1000, nullptr);
 }
 
-void ShowBatteryAlert(TrayEntry& e) {
-    ShowNotification(e, T(L"Low battery"), TF(L"{name} is at {percent}%",
-                                              { { L"name", DisplayName(e) }, { L"percent", std::to_wstring(e.st.percent) } }));
+void ShowBatteryAlert(TrayEntry& e, alerts::LowAlert level) {
+    const wchar_t* title = level == alerts::LowAlert::Emergency ? L"Battery almost empty"
+                         : level == alerts::LowAlert::Critical  ? L"Battery critically low"
+                                                                : L"Low battery";
+    const wchar_t* text = level == alerts::LowAlert::Emergency ? L"{name} is at {percent}%. Charge it now."
+                                                               : L"{name} is at {percent}%";
+    ShowNotification(e, T(title), TF(text, { { L"name", DisplayName(e) }, { L"percent", std::to_wstring(e.st.percent) } }));
+}
+
+void ShowChargedAlert(TrayEntry& e) {
+    ShowNotification(e, T(L"Fully charged"), TF(L"{name} is fully charged.", { { L"name", DisplayName(e) } }));
+}
+
+// A notice that belongs to no device (headset settings): shown on the short-lived notification icon, like
+// widget-mode alerts, so it works in both display modes. Quiet: no chime.
+void ShowAppNotice(const std::wstring& title, const std::wstring& message) {
+    if (!g_placeholderIcon) g_placeholderIcon = RenderIcon(L"-", -1, Foreground(), Foreground(), true);
+    g_alertIconAdded = TrayShow(g_alertIconAdded, ALERT_ICON_ID, g_placeholderIcon, L"KJ-BatteryHub", title.c_str(), message,
+                                NIIF_INFO | NIIF_NOSOUND);
+    if (g_alertIconAdded) SetTimer(g_hwnd, TIMER_ALERT_ICON, 60 * 1000, nullptr);
 }
 
 void ShowChargeLimitAlert(TrayEntry& e) {
@@ -924,14 +1009,17 @@ void ApplyEntry(TrayEntry& e) {
     bool charging = s.connected && !s.asleep && s.charging && !s.full && shown < 100;
     DevColor color = ColorFor(s);
     const BrandColor& sc = g_lightTaskbar ? color.light : color.dark;
-    std::wstring sig = std::to_wstring(shown) + (charging ? L"c" : L"") + (dim ? L"d" : L"") + (g_lightTaskbar ? L"l" : L"k") +
+    const int warn = device_prefs::WarnLevel(s.key);
+    // A coarse level ("Full", "Medium") is drawn as its first letter, never as a made-up number.
+    const std::wstring label = s.connected && s.percent >= 0 ? coarse_level::IconLabel(T(s.levelText)) : std::wstring();
+    std::wstring sig = L"w" + std::to_wstring(warn) + L"|" + std::to_wstring(shown) + label + (charging ? L"c" : L"") + (dim ? L"d" : L"") + (g_lightTaskbar ? L"l" : L"k") +
                        (color.on ? L"a" + std::to_wstring((sc.r << 16) | (sc.g << 8) | sc.b) : L"") +
                        (s.connected ? L"|on" : L"|off") +
                        (g_trayDeviceIcons ? L"|g" + std::to_wstring((int)s.kind) + (s.via == L"Bluetooth" ? L"b" : L"") : L"");
     if (sig != e.iconSig || !e.icon) {
         if (e.icon) DestroyIcon(e.icon);
         e.icon = s.connected ? IconFor(shown, charging, dim, color,
-                                       g_trayDeviceIcons ? widget::DeviceGlyph(s.kind, s.via == L"Bluetooth") : 0)
+                                       g_trayDeviceIcons ? widget::DeviceGlyph(s.kind, s.via == L"Bluetooth") : 0, warn, label)
                              : RenderIcon(L"\u00D7", -1, Foreground(), Foreground(), true);
         e.iconSig = sig;
     }
@@ -976,6 +1064,16 @@ std::vector<TrayEntry*> OrderedEntries(bool shownOnly) {
 
 void UpdateStatusSnapshot();
 
+// Which mark the strip shows for a connection: 1 2.4 GHz receiver, 2 Bluetooth, 3 USB cable, 0 none.
+int ConnectionKind(const std::wstring& via) {
+    if (via == L"Bluetooth") return 2;
+    if (via == L"USB cable" || via == L"USB base station") return 3;
+    if (via.find(L"receiver") != std::wstring::npos || via.find(L"dongle") != std::wstring::npos || via.rfind(L"2.4 GHz", 0) == 0 ||
+        via == L"Wireless adapter" || via == L"Base station")
+        return 1;
+    return 0;
+}
+
 // The strip's items for the devices shown on the taskbar, and the plain-text summary for its tooltip.
 std::vector<WidgetItem> WidgetItems(std::wstring& tip) {
     std::vector<TrayEntry*> list = OrderedEntries(true);
@@ -989,11 +1087,13 @@ std::vector<WidgetItem> WidgetItems(std::wstring& tip) {
         it.key = e->st.key;
         it.kind = e->st.kind;
         bool offline = !e->st.connected;
+        const device_prefs::Prefs* prefs = device_prefs::Find(e->st.key);
+        const bool batteryOnly = prefs && prefs->batteryOnly;
         it.percent = offline ? -1 : (e->st.percent >= 0 ? e->st.percent : e->lastPct);
         if (offline) it.text = L"\u00D7";  // clear status, not a stale percentage
         else if (e->st.percent >= 0) {
             // Never present a prediction as a live measurement for asleep, charging or full devices.
-            if (g_runtimeWidget && g_recordHistory && !e->st.asleep &&
+            if (g_runtimeWidget && g_recordHistory && !batteryOnly && !e->st.asleep &&
                 !e->st.charging && !e->st.full)
                 it.text = battery_history::EstimatedRuntimeText(e->st.key);
             // Insufficient, stale or otherwise unavailable estimates keep the normal battery readout.
@@ -1002,9 +1102,11 @@ std::vector<WidgetItem> WidgetItems(std::wstring& tip) {
         it.charging = !offline && !e->st.asleep && e->st.charging;
         it.full = !offline && (e->st.full || (e->st.charging && it.percent >= 100));
         it.dim = ShouldDim(e->st) || IsStale(*e);
-        it.low = !offline && !it.charging && it.percent >= 0 && it.percent <= LOW_BATTERY;
+        it.low = !offline && !it.charging && it.percent >= 0 && it.percent <= device_prefs::WarnLevel(e->st.key);
         it.bluetooth = e->st.via == L"Bluetooth";
         it.wirelessLink = !offline && e->st.via.rfind(L"2.4 GHz", 0) == 0;
+        it.link = offline ? 0 : ConnectionKind(e->st.via);
+        if (prefs) it.iconFile = prefs->icon;
         it.label = labels[items.size()];
         {
             DevColor c = ColorFor(e->st);
@@ -1025,7 +1127,7 @@ std::vector<WidgetItem> WidgetItems(std::wstring& tip) {
             for (const auto& p : parts) it.status += (it.status.empty() ? L"" : L", ") + p;
             if (!it.status.empty()) it.status[0] = towupper(it.status[0]);
         }
-        if (!offline && !e->st.charging) {
+        if (!offline && !e->st.charging && !batteryOnly) {
             it.hoursLeft = battery_history::HoursRemaining(e->st.key);
             it.hoursLeftText = battery_history::RemainingText(e->st.key);
             if (it.hoursLeft < 0) {  // not enough for the estimate yet: a rough one, marked as approximate
@@ -1035,9 +1137,14 @@ std::vector<WidgetItem> WidgetItems(std::wstring& tip) {
             }
             if (!it.hoursLeftText.empty()) it.info.push_back(std::wstring(T(L"Estimated time to empty")) + L": " + it.hoursLeftText);
         }
+        if (const ChargeRecord& c = e->chargeRecord; !offline && c.since && !e->st.charging && !e->st.full) {
+            ULONGLONG now = NowSec(), age = now > c.since ? now - c.since : 0;
+            if (g_trackSince) it.info.push_back(std::wstring(T(L"Time since charge")) + L": " + Duration(age));
+            if (g_trackAwake) it.info.push_back(std::wstring(T(L"Awake time (rough)")) + L": ~" + Duration(c.awakeSec));
+        }
         if (!e->st.via.empty() && e->st.via != L"demo") it.info.push_back(ConnectionText(e->st.via));
         if (g_clickHistory) it.info.push_back(T(L"Click for full history"));
-        if (g_hoverCard && g_hoverChart && g_recordHistory)
+        if (g_hoverCard && g_hoverChart && g_recordHistory && !batteryOnly)
             for (const auto& pt : battery_history::Recent(e->st.key, g_cardChartDays * 24)) it.trend.push_back({ pt.secondsAgo, pt.percent });
         items.push_back(it);
         if (!tip.empty()) tip += L"\n";
@@ -1126,13 +1233,115 @@ void SmoothCharging(DeviceStatus& s) {
     }
 }
 
+// ---- per-device data: two connections of one device, battery only, reset ----------------------------------
+
+bool g_prefsDirty = false;
+
+// The key a connection is shown under: its own, or the device it was joined to (one step; joins never chain).
+std::wstring JoinTarget(const std::wstring& key) {
+    const device_prefs::Prefs* p = device_prefs::Find(key);
+    return p && !p->joinTo.empty() && p->joinTo != key ? p->joinTo : key;
+}
+
+// Connections joined to `key`.
+std::vector<std::wstring> JoinedTo(const std::wstring& key) {
+    std::vector<std::wstring> out;
+    for (const auto& [k, p] : device_prefs::All())
+        if (p.joinTo == key && k != key) out.push_back(k);
+    return out;
+}
+
+// Remembers a device's name (hourly last-seen time too), which names a joined device while only its other
+// connection answers.
+void NoteSeen(const DeviceStatus& s) {
+    long long now = (long long)time(nullptr);
+    auto& p = device_prefs::Get(s.key);
+    if (now - p.lastSeen >= 3600) {
+        p.lastSeen = now;
+        g_prefsDirty = true;
+    }
+    std::wstring name = s.name;
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c == L'\t' || c == L'\r' || c == L'\n'; }), name.end());
+    if (!name.empty() && p.extra[L"name"] != name) {
+        p.extra[L"name"] = name;
+        g_prefsDirty = true;
+    }
+}
+
+// Two connections of one device (e.g. a keyboard's Bluetooth and 2.4 GHz) are shown as one: every reading of a
+// joined connection is listed under the device it was joined to, and when both answer, one reading wins (the more
+// complete one; never an average). They share one history, settings and statistics from then on.
+void JoinConnections(std::vector<DeviceStatus>& results) {
+    std::map<std::wstring, size_t> best;  // target key -> index of the winning reading
+    auto score = [](const DeviceStatus& s) { return !s.connected ? 0 : s.percent < 0 ? 1 : s.asleep ? 2 : 3; };
+    std::vector<bool> keep(results.size(), true), own(results.size(), true);
+    for (size_t i = 0; i < results.size(); i++) {
+        std::wstring target = JoinTarget(results[i].key);
+        own[i] = target == results[i].key;
+        results[i].key = target;
+        auto it = best.find(target);
+        if (it == best.end()) { best[target] = i; continue; }
+        size_t j = it->second;
+        int si = score(results[i]), sj = score(results[j]);
+        bool iWins = si != sj ? si > sj : (own[i] != own[j] ? (bool)own[i] : results[i].charging && !results[j].charging);
+        if (iWins) {
+            keep[j] = false;
+            it->second = i;
+        } else {
+            keep[i] = false;
+        }
+    }
+    std::vector<DeviceStatus> out;
+    for (size_t i = 0; i < results.size(); i++) {
+        if (!keep[i]) continue;
+        if (!own[i]) {  // the kept device's own name while only the other connection answers
+            const device_prefs::Prefs* p = device_prefs::Find(results[i].key);
+            if (p) {
+                auto n = p->extra.find(L"name");
+                if (n != p->extra.end() && !n->second.empty()) results[i].name = n->second;
+            }
+        }
+        out.push_back(std::move(results[i]));
+    }
+    results = std::move(out);
+}
+
+void DeleteTrackerRecord(const std::wstring& key) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kTrackerKey, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
+        RegDeleteValueW(k, key.c_str());
+        RegCloseKey(k);
+    }
+}
+
+// Deletes a device's recorded readings, charging sessions and battery-tracking record.
+void ClearMeasurements(const std::wstring& key) {
+    battery_history::ClearDevice(key);
+    battery_intelligence::ClearChargingHistory(key);
+    DeleteTrackerRecord(key);
+    auto it = g_entries.find(key);
+    if (it != g_entries.end()) {
+        it->second.charge = charge::Tracker{};
+        it->second.chargeRecord = ChargeRecord{};
+    }
+}
+
+void SavePrefsIfDirty() {
+    if (!g_prefsDirty || g_demo) return;
+    device_prefs::Save();
+    g_prefsDirty = false;
+}
+
 void OnResults(std::vector<DeviceStatus>& results) {
+    if (dashboard::IsOpen()) dashboard::UpdateDevices(results, battery_history::GetStore());
     g_unsupported.clear();
     results.erase(std::remove_if(results.begin(), results.end(), [](const DeviceStatus& s) {
                       if (s.unsupported) g_unsupported.push_back(s.name);
                       return s.unsupported;
                   }), results.end());
     for (auto& s : results) SmoothCharging(s);
+    if (!g_demo) for (const auto& s : results) NoteSeen(s);  // every connection, before joined ones take another key
+    JoinConnections(results);
     std::map<std::wstring, bool> seen;
     ULONGLONG tick = GetTickCount64();
     ULONGLONG sampleMs = g_lastPollTick ? std::min<ULONGLONG>(tick - g_lastPollTick, g_pollIntervalMs) : 0;
@@ -1145,22 +1354,26 @@ void OnResults(std::vector<DeviceStatus>& results) {
         if (s.percent >= 0) e.lastPct = s.percent;
         if (reading_freshness::Confirmed(s.percent, s.connected, s.asleep)) e.lastReadingTick = GetTickCount64();
         e.lastSeen = GetTickCount64();
+        e.missStreak = 0;
         seen[s.key] = true;
         // Evaluate even in widget mode: ApplyEntry only manages tray icons.
         // Alert latches are kept by stable device key even if the driver briefly stops reporting it.
-        if (const auto it = g_alertLatches.find(s.key); it != g_alertLatches.end())
-            e.lowWarned = it->second;
-        bool notify = !IsHidden(s.key) &&
-                      alerts::ShouldNotify(s, alerts::EffectiveThreshold(g_alertOverrides, s.key), e.lowWarned);
-        g_alertLatches[s.key] = e.lowWarned;
+        alerts::LowLatch& latch = g_alertLatches[s.key];
+        alerts::LowAlert low = IsHidden(s.key) ? alerts::LowAlert::None
+                             : alerts::EvaluateLow(s, alerts::EffectiveThreshold(g_alertOverrides, s.key), latch, g_tieredAlerts);
+        e.lowWarned = latch.low;
+        bool notify = low != alerts::LowAlert::None;
         if (g_alertLatches.size() > 256) g_alertLatches.erase(g_alertLatches.begin());
-        if (g_recordHistory && s.connected && !s.asleep && s.percent >= 0)
+        bool charged = g_chargedAlert && !IsHidden(s.key) && alerts::ShouldNotifyCharged(s, previousPercent, e.chargedWarned);
+        const bool batteryOnly = device_prefs::BatteryOnly(s.key);  // nothing recorded or worked out for it
+        if (g_recordHistory && !batteryOnly && s.connected && !s.asleep && s.percent >= 0)
             battery_history::Observe(s.key, s.percent, s.charging);
+        if (g_recordHistory && !batteryOnly && !g_demo) battery_intelligence::ObserveDevice(s, (int64_t)time(nullptr));  // charging sessions (PR #3946)
         bool limit = !IsHidden(s.key) && alerts::ShouldNotifyChargeLimit(s, g_chargeLimit, previousPercent, e.limitWarned);
-        if (s.connected && !s.asleep) charge::Observe(e.charge, s.charging, s.percent, (int64_t)time(nullptr));
+        if (s.connected && !s.asleep && !batteryOnly) charge::Observe(e.charge, s.charging, s.percent, (int64_t)time(nullptr));
         bool shortRuntime = false;
         std::wstring left;
-        if (g_shortRuntimeAlert && !notify && !IsHidden(s.key) && s.connected && !s.asleep && s.percent >= 0) {
+        if (g_shortRuntimeAlert && !batteryOnly && !notify && !IsHidden(s.key) && s.connected && !s.asleep && s.percent >= 0) {
             int threshold = alerts::EffectiveThreshold(g_alertOverrides, s.key);
             double hours = s.charging ? -1 : battery_history::HoursRemaining(s.key);
             if (threshold != alerts::kDisabled &&
@@ -1171,9 +1384,10 @@ void OnResults(std::vector<DeviceStatus>& results) {
         } else if (s.charging) {
             e.shortWarned = false;
         }
-        if (!g_demo && (g_trackSince || g_trackAwake)) TrackCharge(e, s, sampleMs);
+        if (!g_demo && !batteryOnly && (g_trackSince || g_trackAwake)) TrackCharge(e, s, sampleMs);
         ApplyEntry(e);
-        if (notify) ShowBatteryAlert(e);
+        if (notify) ShowBatteryAlert(e, low);
+        else if (charged) ShowChargedAlert(e);
         else if (limit) ShowChargeLimitAlert(e);
         else if (shortRuntime && !left.empty()) ShowShortRuntimeAlert(e, left);
     }
@@ -1193,8 +1407,12 @@ void OnResults(std::vector<DeviceStatus>& results) {
                            std::max<ULONGLONG>((ULONGLONG)e.st.graceSec * 1000, 2ULL * g_pollIntervalMs) &&
                        !liveNames.count(e.st.name);
         if (inGrace) {
-            e.st.percent = -1;
-            e.st.asleep = true;
+            // One missed answer is usually a receiver busy with input reports, not a sleeping device:
+            // keep the value solid and only dim it from the second missed poll on (PR #303).
+            if (++e.missStreak >= 2) {
+                e.st.percent = -1;
+                e.st.asleep = true;
+            }
             ApplyEntry(e);
         }
         if (!seen.count(it->first) && !inGrace) {
@@ -1215,6 +1433,7 @@ void OnResults(std::vector<DeviceStatus>& results) {
         DestroyWindow(g_hwnd);
         return;
     }
+    SavePrefsIfDirty();
     Reconcile();  // react to the new device list now, not at the next timer tick
     UpdatePlaceholder();
     UpdateWidget();
@@ -1388,6 +1607,24 @@ void SetBeforeApps(bool on) {
     widget::SetBeforeApps(on);
 }
 
+void SetAfterApps(bool on) {
+    g_afterApps = on;
+    SaveAfterApps(on);
+    widget::SetAfterApps(on);
+}
+
+void SetRingWhenCrowded(bool on) {
+    g_ringWhenCrowded = on;
+    SaveRingWhenCrowded(on);
+    widget::SetRingWhenCrowded(on);
+}
+
+void SetHeightOffset(int px) {
+    g_heightOffset = px;
+    SaveHeightOffset(px);
+    widget::SetHeightOffset(px);
+}
+
 void SetFarLeft(bool on) {
     g_farLeft = on;
     SaveFarLeft(on);
@@ -1535,12 +1772,19 @@ void ResetDeviceName(const std::wstring& key) {
 void ForgetDevice(const std::wstring& key) {
     auto it = g_entries.find(key);
     const std::wstring name = it != g_entries.end() ? DisplayName(it->second) : key;
-    if (MessageBoxW(g_hwnd, TF(L"Forget {name}? Its battery history, its own name, its place and its battery alert are removed, and it is hidden.",
+    if (ui::Message(g_hwnd, TF(L"Forget {name}? Its battery history, its own name, its place and its battery alert are removed, and it is hidden.",
                                { { L"name", name } }).c_str(),
                     T(L"Forget device"), MB_YESNO | MB_ICONQUESTION) != IDYES)
         return;
     if (!battery_history::Forget(key))
-        MessageBoxW(g_hwnd, T(L"Could not save history changes."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
+        ui::Message(g_hwnd, T(L"Could not save history changes."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
+    battery_intelligence::ClearChargingHistory(key);
+    DeleteTrackerRecord(key);
+    for (const auto& source : JoinedTo(key)) device_prefs::Get(source).joinTo.clear();
+    device_prefs::Forget(key);
+    g_prefsDirty = true;
+    SavePrefsIfDirty();
+    g_alertLatches.erase(key);
     if (g_aliases.erase(key)) SaveAliases();
     if (g_alertOverrides.erase(key)) SaveAlertThresholds();
     if (g_deviceColors.erase(key)) SaveDeviceColors();
@@ -1579,6 +1823,240 @@ void MoveEntry(const std::wstring& key, int dir) {
     g_order = order;
     SaveOrder();
     UpdateWidget();
+}
+
+// ---- per-device look and data, from the device's actions ------------------------------------------------
+
+std::wstring EntryName(const std::wstring& key) {
+    auto it = g_entries.find(key);
+    return it != g_entries.end() ? DisplayName(it->second) : key;
+}
+
+bool Confirm(const std::wstring& text) {
+    return ui::Message(g_hwnd, text.c_str(), L"KJ-BatteryHub", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
+void PrefsChanged() {
+    g_prefsDirty = true;
+    SavePrefsIfDirty();
+    for (auto& [k, e] : g_entries) { e.iconSig.clear(); ApplyEntry(e); }
+    UpdateWidget();
+}
+
+// --trace: a free-form line in the trace log (any thread).
+void TraceText(const std::wstring& text) {
+    if (!g_trace) return;
+    wchar_t path[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, path)) return;
+    wcscat_s(path, L"kj-batteryhub-trace.log");
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fwprintf(f, L"%02d:%02d:%02d.%03d  %ls\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, text.c_str());
+    fclose(f);
+}
+
+// "Disconnect idle Bluetooth controllers" (opt-in, off by default; see controller_idle.h).
+int g_idleMinutes = 0;                            // 0 = off, else one of controller_idle::kIntervals
+controller_idle::Disconnector* g_idle = nullptr;  // owned by g_sources
+struct IdleNotice { std::wstring key, name; int minutes; };
+
+int LoadIdleMinutes() {
+    DWORD v = 0, sz = sizeof(v);
+    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    return controller_idle::ValidInterval(v);
+}
+
+bool NoIdleDisconnect(const std::wstring& key) {
+    const device_prefs::Prefs* p = device_prefs::Find(key);
+    return p && p->extra.count(L"noidle");
+}
+
+// Hands the listed Bluetooth game controllers to the watcher (nothing while the option is off).
+void UpdateIdleTargets() {
+    if (!g_idle) return;
+    std::vector<controller_idle::Target> targets;
+    if (g_idleMinutes)
+        for (const auto& [k, e] : g_entries)
+            if (e.st.connected && e.st.kind == DeviceKind::Gamepad && !e.st.btContainer.empty())
+                targets.push_back({ k, DisplayName(e), e.st.btContainer, NoIdleDisconnect(k) });
+    g_idle->Configure(g_idleMinutes, std::move(targets));
+}
+
+void SetIdleMinutes(int minutes) {
+    g_idleMinutes = controller_idle::ValidInterval((std::uint32_t)minutes);
+    DWORD v = (DWORD)g_idleMinutes;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", REG_DWORD, &v, sizeof(v));
+    UpdateIdleTargets();
+}
+
+void ToggleNoIdleDisconnect(const std::wstring& key) {
+    auto& extra = device_prefs::Get(key).extra;
+    if (extra.count(L"noidle")) extra.erase(L"noidle");
+    else extra[L"noidle"] = L"1";
+    PrefsChanged();
+    UpdateIdleTargets();
+}
+
+void ChooseDeviceIcon(const std::wstring& key) {
+    wchar_t file[MAX_PATH] = {};
+    std::wstring filter = std::wstring(T(L"Images")) + L" (*.ico;*.png;*.bmp;*.gif;*.jpg;*.jpeg)";
+    filter.push_back(L'\0');
+    filter += L"*.ico;*.png;*.bmp;*.gif;*.jpg;*.jpeg";
+    filter.push_back(L'\0');
+    filter.push_back(L'\0');
+    std::wstring title = T(L"Custom icon...");
+    OPENFILENAMEW ofn{ sizeof(ofn) };
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = title.c_str();
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    if (!icon_image::Readable(file)) {
+        ui::Message(g_hwnd, T(L"This picture cannot be read. Choose an ICO, PNG, BMP, GIF or JPEG file."), L"KJ-BatteryHub", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    icon_image::ClearCache();
+    device_prefs::Get(key).icon = file;
+    PrefsChanged();
+}
+
+void SetBatteryOnly(const std::wstring& key, bool on) {
+    if (on) {
+        std::wstring q = TF(L"Only the level of {name} will be shown: nothing is recorded or worked out for it, and its battery history and statistics are deleted now. Continue?",
+                            { { L"name", EntryName(key) } });
+        if (!Confirm(q)) return;
+        ClearMeasurements(key);
+    }
+    device_prefs::Get(key).batteryOnly = on;
+    PrefsChanged();
+}
+
+void ResetMeasurements(const std::wstring& key) {
+    std::wstring q = TF(L"Delete the battery history and statistics of {name}? Measuring starts again from now.", { { L"name", EntryName(key) } });
+    if (!Confirm(q)) return;
+    ClearMeasurements(key);
+    UpdateWidget();
+}
+
+// Shows `key` (and the connections joined to it) under `target` from now on.
+void JoinDevices(const std::wstring& key, const std::wstring& target) {
+    std::wstring into = JoinTarget(target);
+    if (into == key) return;
+    for (const auto& source : JoinedTo(key)) device_prefs::Get(source).joinTo = into;
+    device_prefs::Get(key).joinTo = into;
+    g_prefsDirty = true;
+    SavePrefsIfDirty();
+    auto it = g_entries.find(key);
+    if (it != g_entries.end()) {
+        if (it->second.added) TrayDelete(it->second.uid);
+        if (it->second.icon) DestroyIcon(it->second.icon);
+        g_entries.erase(it);
+    }
+    UpdateWidget();
+    SetEvent(g_refreshEvt);  // read both connections now, under the one device
+}
+
+void SeparateDevices(const std::wstring& key) {
+    for (const auto& source : JoinedTo(key)) device_prefs::Get(source).joinTo.clear();
+    g_prefsDirty = true;
+    SavePrefsIfDirty();
+    SetEvent(g_refreshEvt);
+}
+
+// ---- opt-in headset settings (HeadsetControl) ------------------------------------------------
+// The one exception to the read-only rule: with "Headset controls (HeadsetControl)" on, a headset's actions offer
+// the settings HeadsetControl lists for it, and headsetcontrol.exe runs only when one is clicked. Nothing is
+// sent on a poll, at startup, on a timer or after a reconnect. Headsets don't report most of these values back,
+// so the tick shows the last value set from here (saved per device key), not a reading.
+
+// The HeadsetControl headset behind a device: its own "hsc:VID:PID" entry, or a headset read by a built-in
+// driver whose vendor id matches exactly one headset in HeadsetControl's list.
+const hsc::Info* HeadsetControlFor(const TrayEntry& e, const std::vector<hsc::Info>& devices) {
+    const std::wstring& k = e.st.key;
+    if (k.rfind(L"hsc:", 0) == 0 && k.size() >= 13) {
+        USHORT vid = (USHORT)wcstoul(k.substr(4, 4).c_str(), nullptr, 16), pid = (USHORT)wcstoul(k.substr(9, 4).c_str(), nullptr, 16);
+        for (const auto& d : devices)
+            if (d.vid == vid && d.pid == pid) return &d;
+        return nullptr;
+    }
+    if (e.st.kind != DeviceKind::Headset || !e.st.vid) return nullptr;
+    const hsc::Info* match = nullptr;
+    for (const auto& d : devices)
+        if (d.vid == e.st.vid) {
+            if (match) return nullptr;  // two headsets of that brand: can't tell which one this is
+            match = &d;
+        }
+    return match;
+}
+
+const wchar_t* HeadsetSettingName(headset_settings::Setting s) {
+    using headset_settings::Setting;
+    switch (s) {
+        case Setting::Lights: return T(L"Lights");
+        case Setting::Sidetone: return T(L"Sidetone");
+        case Setting::InactiveTime: return T(L"Auto power-off");
+        case Setting::VoicePrompts: return T(L"Voice prompts");
+        case Setting::EqPreset: return T(L"Equalizer preset");
+    }
+    return L"";
+}
+
+std::wstring HeadsetChoiceLabel(headset_settings::Setting s, int value, const hsc::Info& info) {
+    using headset_settings::Setting;
+    switch (s) {
+        case Setting::Lights:
+        case Setting::VoicePrompts: return T(value ? L"On" : L"Off");
+        case Setting::Sidetone: return T(value == 0 ? L"Off" : value == 32 ? L"Low" : value == 64 ? L"Medium" : L"High");
+        case Setting::InactiveTime: return value == 0 ? T(L"Never") : TF(L"{minutes} min", { { L"minutes", std::to_wstring(value) } });
+        case Setting::EqPreset:
+            if (value >= 0 && value < (int)info.eqPresets.size() && !info.eqPresets[value].empty()) return info.eqPresets[value];
+            return TF(L"Preset {number}", { { L"number", std::to_wstring(value + 1) } });
+    }
+    return L"";
+}
+
+// A click on a headset setting: the slot is checked against the headset's capabilities again before anything runs.
+void ApplyHeadsetSetting(const std::wstring& key, const hsc::Info& info, int slot) {
+    headset_settings::Setting setting;
+    int value = 0;
+    std::vector<std::wstring> argv;
+    int eqCount = (int)info.eqPresets.size();
+    if (!g_headsetControls || !headset_settings::DecodeSlot(slot, info.caps, eqCount, setting, value) ||
+        !headset_settings::BuildArgs(info.caps, eqCount, info.vid, info.pid, setting, value, argv))
+        return;
+    if (!hsc::ApplyAsync(g_hwnd, WM_HSC_RESULT, key, headset_settings::Find(setting)->pref, value, argv))
+        ShowAppNotice(T(L"Headset settings"), T(L"HeadsetControl was not found."));
+}
+
+void OnHeadsetSettingResult(hsc::ApplyResult* r) {
+    TraceText(L"headsetcontrol: " + r->command + L"  -> " + (r->ok ? L"ok" : L"failed") + (r->output.empty() ? L"" : L": " + r->output));
+    auto it = g_entries.find(r->key);
+    std::wstring name = it != g_entries.end() ? DisplayName(it->second) : L"Headset";
+    std::wstring setting;
+    for (const auto& i : headset_settings::Settings())
+        if (r->pref == i.pref) setting = HeadsetSettingName(i.setting);
+    if (r->ok) {
+        device_prefs::Get(r->key).extra[r->pref] = std::to_wstring(r->value);
+        PrefsChanged();
+        ShowAppNotice(T(L"Headset settings"), TF(L"{setting} changed on {name}.", { { L"setting", setting }, { L"name", name } }));
+    } else {
+        ShowAppNotice(T(L"Headset settings"), TF(L"Could not change {setting} on {name}: {error}",
+                                                 { { L"setting", setting }, { L"name", name }, { L"error", r->output } }));
+    }
+    delete r;
+}
+
+void OpenDashboard(const std::wstring& key = L"") {
+    panel::Hide();
+    dashboard::Show(g_hwnd);
+    std::vector<DeviceStatus> live;
+    for (auto& [k, e] : g_entries) live.push_back(e.st);
+    dashboard::UpdateDevices(live, battery_history::GetStore());
+    if (!key.empty()) dashboard::SelectDevice(key);
 }
 
 // The history viewer's device buttons follow the app's device order and names.
@@ -1646,7 +2124,7 @@ void RunCommand(UINT cmd) {
             if (const size_t n = battery_history::ExpiredWith(days)) {
                 const std::wstring msg = TF(L"This deletes {count} readings older than the new period. They can't be restored.",
                                             { { L"count", std::to_wstring(n) } });
-                if (MessageBoxW(g_hwnd, msg.c_str(), kAppName, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
+                if (ui::Message(g_hwnd, msg.c_str(), kAppName, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) {
                     panel::Update();
                     break;
                 }
@@ -1668,6 +2146,27 @@ void RunCommand(UINT cmd) {
         case ID_TRACK_SINCE: SetTrackSince(!g_trackSince); break;
         case ID_TRACK_AWAKE: SetTrackAwake(!g_trackAwake); break;
         case ID_TRACK_EMPTY: SetTrackEmpty(!g_trackEmpty); break;
+        case ID_CHARGED_ALERT: g_chargedAlert = !g_chargedAlert; SaveBoolSetting(L"ChargedAlert", g_chargedAlert); break;
+        case ID_TIERED_ALERTS: g_tieredAlerts = !g_tieredAlerts; SaveBoolSetting(L"TieredAlerts", g_tieredAlerts); break;
+        case ID_DASHBOARD: OpenDashboard(); break;
+        case ID_HEADSET_CONTROLS: g_headsetControls = !g_headsetControls; SaveBoolSetting(L"HeadsetControls", g_headsetControls); break;
+        case ID_AUTO_DETECT:
+            g_autoDetect = !g_autoDetect;
+            SetAutoDetectEnabled(g_autoDetect);
+            SaveBoolSetting(L"AutoDetect", g_autoDetect);
+            RefreshSoon(0);
+            break;
+        case ID_DISPLAYFUSION:
+            g_displayFusionBars = !g_displayFusionBars;
+            SaveBoolSetting(L"DisplayFusionTaskbars", g_displayFusionBars);
+            widget::SetDisplayFusionTaskbars(g_displayFusionBars);
+            break;
+        case ID_REPORT_BUG: {
+            std::vector<DeviceStatus> devices;
+            for (auto& [k, e] : g_entries) devices.push_back(e.st);
+            report::ShowBug(g_inst, g_hwnd, std::move(devices), g_unsupported);
+            break;
+        }
         case ID_ANIMATE_CHARGING:
             g_animateCharging = !g_animateCharging;
             SaveBoolSetting(L"AnimateCharging", g_animateCharging);
@@ -1699,14 +2198,22 @@ void RunCommand(UINT cmd) {
         case ID_PLACE_TOP: SetWidgetPlace(widget::VerticalPlace::Top); break;
         case ID_PLACE_TRAY: SetWidgetPlace(widget::VerticalPlace::AboveTray); break;
         case ID_PLACE_BOTTOM: SetWidgetPlace(widget::VerticalPlace::Bottom); break;
-        case ID_FAR_LEFT:  // the two left spots exclude each other
+        case ID_FAR_LEFT:  // the left spots exclude each other
             if (!g_farLeft && g_beforeApps) SetBeforeApps(false);
+            if (!g_farLeft && g_afterApps) SetAfterApps(false);
             SetFarLeft(!g_farLeft);
             break;
         case ID_BEFORE_APPS:
             if (!g_beforeApps && g_farLeft) SetFarLeft(false);
+            if (!g_beforeApps && g_afterApps) SetAfterApps(false);
             SetBeforeApps(!g_beforeApps);
             break;
+        case ID_AFTER_APPS:
+            if (!g_afterApps && g_farLeft) SetFarLeft(false);
+            if (!g_afterApps && g_beforeApps) SetBeforeApps(false);
+            SetAfterApps(!g_afterApps);
+            break;
+        case ID_RING_CROWDED: SetRingWhenCrowded(!g_ringWhenCrowded); break;
         case ID_MODE_WIDGET:
         case ID_MODE_MYFINDER:
             if (g_myFinder != (cmd == ID_MODE_MYFINDER)) {
@@ -1735,6 +2242,25 @@ void RunCommand(UINT cmd) {
             }
             if (cmd >= ID_LIMIT_FIRST && cmd < ID_LIMIT_FIRST + (UINT)alerts::kChargeLimitCount) {
                 SetChargeLimit(alerts::kChargeLimits[cmd - ID_LIMIT_FIRST]);
+                break;
+            }
+            if (cmd >= ID_HEIGHT_FIRST && cmd < ID_HEIGHT_FIRST + ARRAYSIZE(HEIGHT_OFFSETS)) {
+                SetHeightOffset(HEIGHT_OFFSETS[cmd - ID_HEIGHT_FIRST]);
+                break;
+            }
+            if (cmd == ID_IDLE_OFF) { SetIdleMinutes(0); break; }
+            if (cmd >= ID_IDLE_FIRST && cmd < ID_IDLE_FIRST + ARRAYSIZE(controller_idle::kIntervals)) {
+                SetIdleMinutes(controller_idle::kIntervals[cmd - ID_IDLE_FIRST]);
+                break;
+            }
+            if (cmd >= ID_HSC_FIRST && cmd < ID_HSC_FIRST + HSC_MAX_DEVICES * headset_settings::kSlotCount) {
+                std::vector<TrayEntry*> all = OrderedEntries(false);
+                size_t index = (cmd - ID_HSC_FIRST) / headset_settings::kSlotCount;
+                if (g_headsetControls && index < all.size()) {
+                    const std::vector<hsc::Info> hscDevices = hsc::Devices();
+                    if (const hsc::Info* info = HeadsetControlFor(*all[index], hscDevices))
+                        ApplyHeadsetSetting(all[index]->st.key, *info, (int)((cmd - ID_HSC_FIRST) % headset_settings::kSlotCount));
+                }
                 break;
             }
             if (cmd >= ID_GLOW_FIRST && cmd < ID_GLOW_FIRST + ARRAYSIZE(kGlowSteps)) {
@@ -1770,10 +2296,27 @@ void RunCommand(UINT cmd) {
                     case DEV_FORGET: ForgetDevice(key); break;
                     case DEV_COLOR: ChooseDeviceColor(key); break;
                     case DEV_COLOR_RESET: ResetDeviceColor(key); break;
+                    case DEV_DASHBOARD: OpenDashboard(key); break;
+                    case DEV_BATTERY_ONLY: SetBatteryOnly(key, !device_prefs::BatteryOnly(key)); break;
+                    case DEV_RESET_MEASUREMENTS: ResetMeasurements(key); break;
+                    case DEV_ICON_FILE: ChooseDeviceIcon(key); break;
+                    case DEV_ICON_BUILTIN: device_prefs::Get(key).icon.clear(); PrefsChanged(); break;
+                    case DEV_SEPARATE: SeparateDevices(key); break;
+                    case DEV_NO_IDLE: ToggleNoIdleDisconnect(key); break;
                     default: {
                         UINT slot = (cmd - ID_DEVICE_FIRST) % DEV_STRIDE;
-                        if (slot >= DEV_ALERT_FIRST && slot < DEV_ALERT_FIRST + alerts::kThresholdCount)
+                        if (slot >= DEV_ALERT_FIRST && slot < DEV_ALERT_FIRST + alerts::kThresholdCount) {
                             SetAlertOverride(key, alerts::kThresholds[slot - DEV_ALERT_FIRST]);
+                        } else if (slot >= DEV_WARN_FIRST && slot < DEV_WARN_FIRST + ARRAYSIZE(kWarnLevels)) {
+                            int w = kWarnLevels[slot - DEV_WARN_FIRST];
+                            device_prefs::Get(key).warn = w == 15 ? 0 : w;
+                            PrefsChanged();
+                        } else if (slot >= DEV_JOIN_FIRST) {
+                            std::vector<TrayEntry*> others;
+                            for (TrayEntry* o : all)
+                                if (o->st.key != key) others.push_back(o);
+                            if (slot - DEV_JOIN_FIRST < others.size()) JoinDevices(key, others[slot - DEV_JOIN_FIRST]->st.key);
+                        }
                         break;
                     }
                 }
@@ -1855,6 +2398,52 @@ std::vector<panel::Choice> PanelDeviceActions(const std::wstring& key) {
     for (int i = 0; i < alerts::kThresholdCount; ++i)
         out.push_back({ alert(std::to_wstring(alerts::kThresholds[i]) + L"%"), base + DEV_ALERT_FIRST + (UINT)i,
                         threshold == alerts::kThresholds[i] });
+    {
+        const int level = device_prefs::WarnLevel(key);
+        for (UINT w = 0; w < ARRAYSIZE(kWarnLevels); w++)
+            out.push_back({ TF(L"Red at or below: {value}", { { L"value", std::to_wstring(kWarnLevels[w]) + L"%" } }),
+                            base + DEV_WARN_FIRST + w, level == kWarnLevels[w] });
+    }
+    const device_prefs::Prefs* prefs = device_prefs::Find(key);
+    out.push_back({ T(L"Custom icon..."), base + DEV_ICON_FILE });
+    out.push_back({ T(L"Use the built-in icon"), base + DEV_ICON_BUILTIN, false, prefs && !prefs->icon.empty() });
+    out.push_back({ T(L"View in dashboard..."), base + DEV_DASHBOARD });
+    if (g_headsetControls) {  // HeadsetControl's last battery poll; nothing is run to build the list
+        const size_t index = (size_t)(it - all.begin());
+        const std::vector<hsc::Info> hscDevices = hsc::Devices();
+        if (const hsc::Info* info = index < HSC_MAX_DEVICES ? HeadsetControlFor(**it, hscDevices) : nullptr) {
+            const UINT first = ID_HSC_FIRST + (UINT)index * headset_settings::kSlotCount;
+            const int eqCount = (int)info->eqPresets.size();
+            for (const auto& i : headset_settings::Settings()) {
+                int n = headset_settings::ChoiceCount(i, info->caps, eqCount);
+                int last = INT_MIN;  // last value set from here (headsets don't report most of these back)
+                if (prefs) {
+                    auto v = prefs->extra.find(i.pref);
+                    if (v != prefs->extra.end()) last = _wtoi(v->second.c_str());
+                }
+                for (int c = 0; c < n; c++) {
+                    int v = headset_settings::ChoiceValue(i, c);
+                    out.push_back({ std::wstring(HeadsetSettingName(i.setting)) + L": " + HeadsetChoiceLabel(i.setting, v, *info),
+                                    first + i.firstSlot + c, v == last });
+                }
+            }
+        }
+    }
+    {   // two connections of one device
+        UINT n = 0;
+        for (TrayEntry* other : all) {
+            if (other == *it) continue;
+            if (n >= 64) break;
+            std::wstring label = DisplayName(*other);
+            if (!other->st.via.empty()) label += L"  \u00B7  " + ConnectionText(other->st.via);
+            out.push_back({ TF(L"Join with {device}", { { L"device", label } }), base + DEV_JOIN_FIRST + n++ });
+        }
+        if (!JoinedTo(key).empty()) out.push_back({ T(L"Separate the connections again"), base + DEV_SEPARATE });
+    }
+    if ((*it)->st.kind == DeviceKind::Gamepad && !(*it)->st.btContainer.empty())
+        out.push_back({ T(L"Never disconnect this controller when idle"), base + DEV_NO_IDLE, NoIdleDisconnect(key), g_idleMinutes != 0 });
+    out.push_back({ T(L"Battery only (no history, statistics or forecast)"), base + DEV_BATTERY_ONLY, prefs && prefs->batteryOnly });
+    out.push_back({ T(L"Reset measurements..."), base + DEV_RESET_MEASUREMENTS });
     out.push_back({ T(L"Forget device..."), base + DEV_FORGET });
     return out;
 }
@@ -1911,6 +2500,7 @@ std::vector<panel::Setting> PanelSettings() {
     section(T(L"More"));
     button(T(L"Add your own language..."), ID_LANG_ADD);
     button(T(L"Request support for a device..."), ID_REPORT);
+    button(T(L"Report a bug..."), ID_REPORT_BUG);
     section(T(L"About"));
     hint(TF(L"KJ-BatteryHub {version}, a fork of BatteryHub by krisgfx9 with longer battery history and this panel. Free software under the GNU GPL v3.",
             { { L"version", WB_VERSION_WSTRING } }));
@@ -1971,14 +2561,30 @@ std::vector<panel::Setting> PanelSettings() {
     toggle(T(L"Make room for other taskbar widgets"), ID_MAKE_ROOM, g_makeRoom, g_wantWidget);
     toggle(T(L"At the left end of the taskbar"), ID_FAR_LEFT, g_farLeft, g_wantWidget);
     toggle(T(L"Just before the taskbar apps"), ID_BEFORE_APPS, g_beforeApps, g_wantWidget);
+    toggle(T(L"Next to the taskbar apps"), ID_AFTER_APPS, g_afterApps, g_wantWidget);
+    if (!widget::Vertical()) {
+        std::vector<panel::Choice> c;
+        for (UINT i = 0; i < ARRAYSIZE(HEIGHT_OFFSETS); i++) {
+            int px = HEIGHT_OFFSETS[i];
+            c.push_back({ px < 0 ? TF(L"{px} px up", { { L"px", std::to_wstring(-px) } })
+                          : px > 0 ? TF(L"{px} px down", { { L"px", std::to_wstring(px) } })
+                                   : std::wstring(T(L"Centred")),
+                          ID_HEIGHT_FIRST + i, px == g_heightOffset });
+        }
+        select(T(L"Height on the taskbar"), c, g_wantWidget);
+    }
+    if (g_displayFusionBars || widget::DisplayFusionRunning())
+        toggle(T(L"Also on DisplayFusion taskbars"), ID_DISPLAYFUSION, g_displayFusionBars, g_wantWidget);
     section(T(L"Look"));
     toggle(T(L"Background behind taskbar text (for transparent taskbars)"), ID_WIDGET_BACKGROUND, g_widgetBackground, g_wantWidget);
     toggle(T(L"Icons above percentages (narrower)"), ID_STACKED, g_stacked, g_wantWidget);
     toggle(T(L"Show percent sign (%)"), ID_PERCENT_SIGN, g_showPercentSign, g_wantWidget);
     toggle(T(L"Ring style (icon inside a battery ring)"), ID_RING_STYLE, g_ringStyle, g_wantWidget);
+    toggle(T(L"Switch to the ring style when there is no room"), ID_RING_CROWDED, g_ringWhenCrowded, g_wantWidget && !g_ringStyle);
     toggle(T(L"Animate charging devices"), ID_ANIMATE_CHARGING, g_animateCharging, g_wantWidget);
-    toggle(T(L"Mark devices on a 2.4 GHz receiver"), ID_CONNECTION_ICONS, g_connectionIcons, g_wantWidget);
+    toggle(T(L"Show connection icons (2.4 GHz, Bluetooth, USB)"), ID_CONNECTION_ICONS, g_connectionIcons, g_wantWidget);
     toggle(T(L"Show estimated time instead of % (when available)"), ID_RUNTIME_WIDGET, g_runtimeWidget, g_wantWidget);
+    toggle(T(L"Show time to empty in the menu and tooltips"), ID_TRACK_EMPTY, g_trackEmpty, g_recordHistory);
     toggle(T(L"Brand colors (Razer green, Logitech blue, ...)"), ID_BRAND_COLORS, g_brandColors);
     {
         const wchar_t* names[] = { L"Off", L"Soft", L"Normal", L"Strong", L"Very strong" };
@@ -2031,11 +2637,24 @@ std::vector<panel::Setting> PanelSettings() {
                           ID_KEEP_DAYS_FIRST + i, kKeepDays[i] == g_keepDays });
         select(T(L"Keep battery history"), c, g_recordHistory);
     }
+    button(T(L"Device dashboard..."), ID_DASHBOARD);
     section(T(L"Battery tracking"));
     toggle(T(L"Time since charge"), ID_TRACK_SINCE, g_trackSince);
     toggle(T(L"Awake time (rough)"), ID_TRACK_AWAKE, g_trackAwake);
-    toggle(T(L"Estimated time to empty"), ID_TRACK_EMPTY, g_trackEmpty, g_recordHistory);
     hint(T(L"Right-click a device in the Devices tab to show or hide it, move it, rename it or set its own battery alert."));
+    section(T(L"Device support"));
+    toggle(T(L"Try to read unknown devices (experimental)"), ID_AUTO_DETECT, g_autoDetect);
+    toggle(T(L"Headset controls (HeadsetControl)"), ID_HEADSET_CONTROLS, g_headsetControls);
+    {
+        std::vector<panel::Choice> c{ { T(L"Off"), ID_IDLE_OFF, g_idleMinutes == 0 } };
+        for (UINT i = 0; i < ARRAYSIZE(controller_idle::kIntervals); i++) {
+            int mins = controller_idle::kIntervals[i];
+            c.push_back({ TF(L"After {minutes} minutes without input", { { L"minutes", std::to_wstring(mins) } }), ID_IDLE_FIRST + i,
+                          mins == g_idleMinutes });
+        }
+        select(T(L"Disconnect idle Bluetooth controllers"), c);
+    }
+    hint(T(L"They stay paired: press the home button to reconnect"));
 
     // Alerts
     page(L"Alerts");
@@ -2045,6 +2664,8 @@ std::vector<panel::Setting> PanelSettings() {
             c.push_back({ std::to_wstring(alerts::kChargeLimits[i]) + L"%", ID_LIMIT_FIRST + i, g_chargeLimit == alerts::kChargeLimits[i] });
         select(T(L"Notify when charged to (saves the battery)"), c);
     }
+    toggle(T(L"Notify when fully charged"), ID_CHARGED_ALERT, g_chargedAlert);
+    toggle(T(L"Warn again at 10% and 5%"), ID_TIERED_ALERTS, g_tieredAlerts);
     toggle(T(L"Warn when a battery won't last the day"), ID_SHORT_RUNTIME_ALERT, g_shortRuntimeAlert, g_recordHistory);
     hint(T(L"Low battery alerts are set per device: right-click a device in the Devices tab, then Battery alerts. The default is 15%."));
     return out;
@@ -2170,6 +2791,42 @@ void RequestMonitor(refresh_policy::Mode mode, std::set<std::wstring> keys) {
     ReleaseSRWLockExclusive(&g_monitorLock);
 }
 
+// A receiver busy with input reports can miss a single status query. One quick re-read is much cheaper
+// than dimming the readout for a whole interval, so a poll with a device missing or without a level is
+// repeated once and both results are merged, the fresher reading winning (PR #303).
+std::vector<DeviceStatus> PollWithRetry() {
+    std::vector<DeviceStatus> first = PollAllDevices();
+    bool incomplete = first.empty();
+    for (const auto& s : first)
+        if (s.connected && !s.asleep && s.percent < 0 && s.levelText.empty()) incomplete = true;
+    long known = g_lastCount.load();
+    if (known > 0 && (long)first.size() < known) incomplete = true;
+    if (!incomplete || (first.empty() && known == 0)) {
+        g_lastCount = (long)first.size();
+        return first;
+    }
+    if (WaitForSingleObject(g_stopEvt, 250) == WAIT_OBJECT_0) return first;
+    std::vector<DeviceStatus> second = PollAllDevices();
+    std::set<std::wstring> keys;
+    for (const auto& s : second) keys.insert(s.key);
+    for (const auto& s : first) {
+        if (keys.count(s.key)) continue;
+        second.push_back(s);
+        keys.insert(s.key);
+    }
+    g_lastCount = (long)second.size();
+    return second;
+}
+
+// --trace: one line per poll, so "the readout blinks" reports can be checked against what the
+// receivers actually answered.
+void TracePoll(const std::vector<DeviceStatus>& v) {
+    if (!g_trace) return;
+    std::wstring line = L"poll: " + std::to_wstring(v.size()) + L" device(s)";
+    for (const auto& s : v) line += L"  [" + s.key + L" " + std::to_wstring(s.percent) + L"%" + (s.asleep ? L" asleep" : L"") + L"]";
+    TraceText(line);
+}
+
 DWORD WINAPI Worker(LPVOID) {
     refresh_policy::Monitor monitor;
     monitor.BeginStartup();
@@ -2183,7 +2840,8 @@ DWORD WINAPI Worker(LPVOID) {
         if (request == refresh_policy::Mode::Resume) monitor.BeginResume(std::move(keys));
         else if (request == refresh_policy::Mode::Arrival) monitor.BeginArrival(std::move(keys));
 
-        auto* v = new std::vector<DeviceStatus>(g_demo ? DemoDevices() : PollAllDevices());
+        auto* v = new std::vector<DeviceStatus>(g_demo ? DemoDevices() : PollWithRetry());
+        TracePoll(*v);
         DWORD delay = monitor.DelayAfterPoll(*v, g_pollIntervalMs);
         if (!PostMessageW(g_hwnd, WM_RESULTS, 0, (LPARAM)v)) delete v;
         DWORD wait = WaitForMultipleObjects(2, events, FALSE, delay);
@@ -2210,8 +2868,25 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto* v = reinterpret_cast<std::vector<DeviceStatus>*>(lp);
             OnResults(*v);
             delete v;
+            UpdateIdleTargets();
             return 0;
         }
+        case WM_IDLE_DISCONNECTED: {
+            auto* n = reinterpret_cast<IdleNotice*>(lp);
+            auto it = g_entries.find(n->key);
+            if (it != g_entries.end())
+                ShowNotification(it->second, T(L"Controller disconnected"),
+                                 TF(L"Disconnected {name} after {minutes} min idle",
+                                    { { L"name", n->name }, { L"minutes", std::to_wstring(n->minutes) } }));
+            delete n;
+            return 0;
+        }
+        case WM_HSC_RESULT:
+            OnHeadsetSettingResult((hsc::ApplyResult*)lp);
+            return 0;
+        case WM_DEVICE_EVENT:
+            RefreshSoon((UINT)lp);
+            return 0;
         case WM_TRAY:
             switch (LOWORD(lp)) {
                 case WM_CONTEXTMENU: panel::Toggle(); break;
@@ -2250,6 +2925,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (handle && wp == DBT_DEVICEREMOVECOMPLETE)
                     DropBluetoothRadioWatch(reinterpret_cast<const DEV_BROADCAST_HANDLE*>(lp)->dbch_handle);
                 RefreshSoon(2500);
+                for (auto& src : g_sources) src->DevicesChanged();
             } else if (handle && (wp == DBT_DEVICEQUERYREMOVE || wp == DBT_DEVICEREMOVEPENDING)) {
                 // Let the radio go: an open handle would block its removal.
                 DropBluetoothRadioWatch(reinterpret_cast<const DEV_BROADCAST_HANDLE*>(lp)->dbch_handle);
@@ -2278,6 +2954,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_awakeBeforeSleep = AwakeDevices();
             } else if (wp == PBT_APMRESUMEAUTOMATIC) {
                 RefreshAfterWake(5000);
+                for (auto& src : g_sources) src->DevicesChanged();  // handles go stale over sleep
             } else if (wp == PBT_POWERSETTINGCHANGE && lp) {
                 // Modern Standby may not report a suspend / resume: the display turning off and on stands in.
                 auto* ps = reinterpret_cast<const POWERBROADCAST_SETTING*>(lp);
@@ -2307,6 +2984,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (lp && !lstrcmpW((LPCWSTR)lp, L"ImmersiveColorSet")) {
                 bool light = ReadLightTaskbar();
                 if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); }
+                else widget::RefreshAccent();  // accent on the taskbar turned on / off, or a new accent colour
             }
             return 0;
         case WM_DESTROY:
@@ -2317,6 +2995,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(h, TIMER_ALERT_ICON);
             if (g_alertIconAdded) { TrayDelete(ALERT_ICON_ID); g_alertIconAdded = false; }
             widget::Destroy();
+            dashboard::Close();
+            battery_intelligence::Shutdown();
+            for (auto& src : g_sources) src->Stop();
+            SavePrefsIfDirty();
             SetEvent(g_stopEvt);
             if (g_worker) WaitForSingleObject(g_worker, 5000);
             ShutdownDevices();
@@ -2444,17 +3126,80 @@ int ListJson() {
 
 }  // namespace
 
+// `--events [seconds]` prints the push events the listeners see (default 60 s), so a contributor can
+// check that a device sends them before relying on them (PR #535).
+int EventsToConsole(const wchar_t* args) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out || out == INVALID_HANDLE_VALUE) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    auto write = [out](const std::wstring& s) {
+        std::wstring line = s + L"\n";
+        int n = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int)line.size(), nullptr, 0, nullptr, nullptr);
+        std::string u(n, 0);
+        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int)line.size(), u.data(), n, nullptr, nullptr);
+        DWORD w;
+        WriteFile(out, u.data(), (DWORD)u.size(), &w, nullptr);
+    };
+
+    // Logitech receivers send connection events only while their "wireless" notification flag is set.
+    // Read it (a register read, like the battery queries; never written) so the output says why nothing arrives.
+    for (const HidColl& c : EnumHid()) {
+        if (c.vid != 0x046D || c.page() != 0xFF00 || c.usage() != 0x0001 || c.outLen() != 7) continue;
+        HidDev d;
+        if (!d.Open(c)) continue;
+        BYTE req[7];
+        hidpp::NotificationFlagsRequest(req);
+        d.Flush();
+        std::wstring state = L"no answer (not a receiver?)";
+        if (d.Write(std::vector<BYTE>(req, req + 7))) {
+            std::vector<BYTE> r;
+            for (ULONGLONG end = GetTickCount64() + 500; GetTickCount64() < end;) {
+                std::uint32_t flags = 0;
+                if (d.Read(r, 50) > 0 && hidpp::ParseNotificationFlags(r.data(), r.size(), flags)) {
+                    state = (flags & hidpp::kWirelessNotifications)
+                                ? L"on"
+                                : L"OFF (connection events need G HUB, Options+ or Solaar to switch them on)";
+                    break;
+                }
+            }
+        }
+        write(L"receiver " + Hex4(c.vid) + L":" + Hex4(c.pid) + L" wireless notifications: " + state);
+    }
+
+    // The same listener the app runs, with a sink that prints instead of polling.
+    struct ConsoleSink final : IRefreshSink {
+        std::function<void(const std::wstring&)> write;
+        void RequestRefresh(std::uint32_t delayMs) override {
+            write(L"  => refresh requested (in " + std::to_wstring(delayMs) + L" ms)");
+        }
+    } sink;
+    sink.write = write;
+    HidEventListener listener(HidEventDecoders(), write);
+    if (!listener.Start(sink)) return 1;
+    int seconds = (int)wcstol(wcsstr(args, L"--events") + 8, nullptr, 10);
+    if (seconds <= 0) seconds = 60;
+    write(L"listening for " + std::to_wstring(seconds) + L" s: switch a wireless device off and on...");
+    Sleep((DWORD)seconds * 1000);
+    listener.Stop();
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     app_identity::ImportOldData();  // 1.2.x settings and history, once
+    if (cmdLine && wcsstr(cmdLine, L"--events")) return EventsToConsole(cmdLine);
     if (cmdLine && wcsstr(cmdLine, L"--json")) return ListJson();
     if (cmdLine && wcsstr(cmdLine, L"--help")) {
-        MessageBoxW(nullptr,
+        ui::Message(nullptr,
                     L"KJ-BatteryHub options:\n\n"
                     L"--list   Print devices and battery levels\n"
                     L"--json   Print a JSON array of devices and battery levels\n"
                     L"--dump   Print every HID collection and device\n"
+                    L"--events Print push events from wireless receivers (60 s)\n"
                     L"--report Open the \"Request support for a device\" window\n"
+                    L"--report-bug Open the bug report form on GitHub\n"
                     L"--demo   Show sample devices\n"
+                    L"--trace  Log every poll to %TEMP%\\kj-batteryhub-trace.log\n"
                     L"--quit   Quit a running instance",
                     L"KJ-BatteryHub", MB_OK | MB_ICONINFORMATION);
         return 0;
@@ -2467,6 +3212,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (cmdLine && wcsstr(cmdLine, L"--list")) return ListToConsole(false);
     if (cmdLine && wcsstr(cmdLine, L"--text")) return ListToConsole(false, true);
     if (cmdLine && wcsstr(cmdLine, L"--dump")) return ListToConsole(true);
+    if (cmdLine && wcsstr(cmdLine, L"--report-bug")) {  // the bug report form, filled in, in the browser
+        report::ShowBug(inst, nullptr, PollAllDevices(), {});
+        return 0;
+    }
     if (cmdLine && wcsstr(cmdLine, L"--report")) {  // the "Request support for a device" window on its own
         i18n::Init();
         report::Show(inst, nullptr);
@@ -2493,6 +3242,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     g_inst = inst;
     g_demo = cmdLine && wcsstr(cmdLine, L"--demo");
+    g_trace = cmdLine && wcsstr(cmdLine, L"--trace");
     {
         int n = 0;
         wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &n);
@@ -2538,6 +3288,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     widget::SetMyFinder(g_myFinder);
     g_hideLastKnown = LoadHideLastKnown();
     g_keepMouseLastKnown = LoadBoolSetting(L"KeepMouseLastKnown", false);
+    g_autoDetect = LoadBoolSetting(L"AutoDetect", false);
+    SetAutoDetectEnabled(g_autoDetect);
+    g_headsetControls = LoadBoolSetting(L"HeadsetControls", false);
     g_trayWhenEmpty = LoadTrayWhenEmpty();
     g_showDisconnectedDevices = LoadShowDisconnectedDevices();
     g_dimSleeping = LoadDimSleeping();
@@ -2545,6 +3298,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_clickHistory = LoadBoolSetting(L"ClickOpensHistory", true);
     g_chargeLimit = LoadChargeLimit();
     g_shortRuntimeAlert = LoadBoolSetting(L"ShortRuntimeAlert", true);
+    g_chargedAlert = LoadBoolSetting(L"ChargedAlert", true);
+    g_tieredAlerts = LoadBoolSetting(L"TieredAlerts", true);
     g_hoverCard = LoadBoolSetting(L"HoverCard", true);
     g_hoverChart = LoadBoolSetting(L"HoverCardChart", true);
     g_cardChartDays = LoadCardChartDays();
@@ -2581,15 +3336,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     widget::SetFarLeft(g_farLeft);
     g_beforeApps = LoadBeforeApps() && !g_farLeft;
     widget::SetBeforeApps(g_beforeApps);
+    g_afterApps = LoadAfterApps() && !g_farLeft && !g_beforeApps;
+    widget::SetAfterApps(g_afterApps);
+    g_ringWhenCrowded = LoadRingWhenCrowded();
+    widget::SetRingWhenCrowded(g_ringWhenCrowded);
+    g_heightOffset = LoadHeightOffset();
+    widget::SetHeightOffset(g_heightOffset);
     widget::SetBackground(g_widgetBackground);  // remembered by the widget across re-creation
     i18n::Init();
     g_widgetMonitor = LoadWidgetMonitor();
+    g_displayFusionBars = LoadBoolSetting(L"DisplayFusionTaskbars", false);
+    widget::SetDisplayFusionTaskbars(g_displayFusionBars);
     widget::SetMonitorChoice(g_widgetMonitor);
     LoadHidden();
     LoadOrder();
     LoadAliases();
     LoadDeviceColors();
     LoadAlertThresholds();
+    g_idleMinutes = LoadIdleMinutes();
+    device_prefs::Load();  // per-device icon, warning level, joined connections, battery only
     g_keepDays = LoadKeepDays();
     // Set before loading, so older readings are not loaded at all. Never chosen (first run, or an update from
     // a version that kept everything): load all, and keep all if there is older history than the default
@@ -2603,6 +3368,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     } else if (g_keepDays < 0) {
         g_keepDays = battery_history::kDefaultKeepDays;
     }
+    battery_intelligence::Initialize(g_demo);
     panel::Host host;
     host.devices = PanelDevices;
     host.unsupported = [] { return g_unsupported; };
@@ -2612,6 +3378,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     host.footer = PanelFooter;
     host.refresh = [] { SetEvent(g_refreshEvt); };
     host.historyWindow = OpenHistoryWindow;
+    host.quit = [] { DestroyWindow(g_hwnd); };
     panel::Init(inst, host);
     if (!shots) {
         Reconcile();
@@ -2619,6 +3386,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
+    if (!g_demo && !shots) {
+        g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
+        auto idle = std::make_unique<controller_idle::Disconnector>(
+            [](const std::wstring& key, const std::wstring& name, int minutes) {
+                auto* n = new IdleNotice{ key, name, minutes };
+                if (!PostMessageW(g_hwnd, WM_IDLE_DISCONNECTED, 0, (LPARAM)n)) delete n;
+            },
+            [](const std::wstring& line) { TraceText(line); });
+        g_idle = idle.get();
+        g_sources.push_back(std::move(idle));
+        for (auto& src : g_sources) src->Start(g_refreshSink);
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -2628,6 +3407,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     // drain results posted after shutdown started
     while (PeekMessageW(&m, nullptr, WM_RESULTS, WM_RESULTS, PM_REMOVE)) delete reinterpret_cast<std::vector<DeviceStatus>*>(m.lParam);
+    while (PeekMessageW(&m, nullptr, WM_IDLE_DISCONNECTED, WM_IDLE_DISCONNECTED, PM_REMOVE)) delete reinterpret_cast<IdleNotice*>(m.lParam);
     if (notify) UnregisterDeviceNotification(notify);
     if (radioNotify) UnregisterDeviceNotification(radioNotify);
     ClearBluetoothRadioWatches();

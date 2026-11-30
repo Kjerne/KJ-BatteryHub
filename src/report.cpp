@@ -18,6 +18,7 @@
 #include <set>
 #include <vector>
 
+#include "app_version.h"
 #include "devices.h"
 #include "hid.h"
 #include "i18n.h"
@@ -621,6 +622,27 @@ void Show(HINSTANCE inst, HWND owner) {
     if (!h) return;
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
+}
+
+// "Report a bug...": opens the fork's bug issue form in the browser, with the version, the Windows version and
+// the devices the app lists now filled in. Nothing is sent by the app; the user reviews and submits it on GitHub.
+void ShowBug(HINSTANCE, HWND, std::vector<DeviceStatus> devices, std::vector<std::wstring> unsupported) {
+    std::wstring list;
+    for (const DeviceStatus& d : devices) {
+        if (d.unsupported) continue;
+        wchar_t vid[8];
+        swprintf(vid, 8, L"%04X", d.vid);
+        list += d.name + L" | " + d.via + L" | vid " + vid + L" | " +
+                (d.percent >= 0 ? std::to_wstring(d.percent) + L"%" : (d.levelText.empty() ? std::wstring(L"no level") : d.levelText)) +
+                (d.charging ? L" charging" : L"") + L"\n";
+    }
+    for (const std::wstring& n : unsupported) list += n + L" | no battery info\n";
+    const std::wstring build = WindowsBuild();
+    const bool win11 = _wtoi(build.c_str()) >= 22000;
+    const std::wstring url = std::wstring(kNewIssueUrl) + L"?template=bug_report.yml&labels=bug&version=" + UrlEncode(appversion::wide) +
+                             L"&system=" + UrlEncode(win11 ? L"Windows 11" : L"Windows 10") + L"&list=" +
+                             UrlEncode(L"Windows build " + build + L"\n" + list);
+    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 bool PreTranslate(MSG* msg) { return g_wnd && IsDialogMessageW(g_wnd, msg); }

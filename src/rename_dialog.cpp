@@ -2,6 +2,7 @@
 #include "device_aliases.h"
 #include "i18n.h"
 #include "memory_trim.h"
+#include "ui_dialog.h"
 
 #include <algorithm>
 #include <vector>
@@ -69,7 +70,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GetWindowTextW(state->edit, buffer.data(), (int)buffer.size());
                 std::wstring name = aliases::Trim(buffer.data());
                 if (!aliases::ValidName(name)) {
-                    MessageBoxW(hwnd, T(L"Enter a name (1-64 characters)."), T(L"Rename device"), MB_OK | MB_ICONINFORMATION);
+                    ui::Message(hwnd, T(L"Enter a name (1-64 characters)."), T(L"Rename device"), MB_OK | MB_ICONINFORMATION);
                     SetFocus(state->edit);
                     return 0;
                 }

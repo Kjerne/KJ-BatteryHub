@@ -19,6 +19,11 @@ struct WidgetItem {
     bool low      = false;
     bool bluetooth = false;  // picks the Bluetooth icon when the device type is unknown
     bool wirelessLink = false;  // on a 2.4 GHz receiver: small wireless mark after the level (opt-in, PR #2277)
+    int link = 0;           // connection mark after the level (opt-in): 0 none, 1 2.4 GHz receiver, 2 Bluetooth, 3 USB cable
+    int color = -1;         // the device's own icon colour 0xRRGGBB; -1 = automatic (taskbar text, or the brand's)
+    bool glow = false;      // soft glow around the icon in its colour (the device's choice)
+    std::wstring iconFile;  // the device's own icon (image file) instead of the glyph; empty = the glyph
+    std::vector<std::wstring> hiddenOn;  // ids of monitors (MonitorIdAt) whose taskbar leaves this device out
     std::wstring label;      // tiny caption on the icon; set only when two devices of one kind are shown
     // Brand or own colour for the icon, its glow and the level bar: `dark` on a dark taskbar (and the card),
     // `light` on a light one. `colored` false keeps the plain system look.
@@ -32,6 +37,9 @@ struct WidgetItem {
     std::vector<std::pair<long long, int>> trend;
     double hoursLeft = -1;      // estimated time to empty (the chart's dashed forecast), -1 = none
     std::wstring hoursLeftText; // the same, formatted ("~3 d 4 h")
+    wchar_t glyph = 0;          // icon instead of the device kind's (the microphone status item)
+    bool alert = false;         // icon and text in red (microphone muted)
+    int clickId = 0;            // reported with a left click on this item (wParam of the click message); 0 = a device
 };
 
 namespace widget {
@@ -54,6 +62,9 @@ void SetCardOptions(bool card, bool chart);
 // How many days the card's chart shows back (1, 7, 14 or 30), and as far ahead for the forecast.
 void SetCardChartDays(int days);
 void SetLightTheme(bool light);
+// Re-reads "Show accent colour on Start and taskbar" and the accent colour: the hover card and the plain tooltip
+// take the taskbar's accent colour while it is shown there. Call on WM_SETTINGCHANGE "ImmersiveColorSet".
+void RefreshAccent();
 // Draws a rounded plate in the taskbar's colours behind the text (kept across Create/Destroy).
 void SetBackground(bool on);
 // Icon above the percentage instead of beside it, when the taskbar is tall enough (kept across Create/Destroy).
@@ -90,9 +101,28 @@ void SetFarLeft(bool on);
 // Just left of the taskbar apps (Start / Widgets) on a centred Windows 11 taskbar, where there is room;
 // otherwise next to the clock as usual (kept across Create/Destroy).
 void SetBeforeApps(bool on);
+// Just right of the last task button ("next to the icons"), where there is room before the clock; otherwise next
+// to the clock as usual (kept across Create/Destroy).
+void SetAfterApps(bool on);
+// Moves the content up (negative) or down (positive) on a horizontal taskbar, in DPI-independent pixels, -40..40
+// (kept across Create/Destroy).
+void SetHeightOffset(int px);
+// While the strip would cover task buttons, it switches to the narrower ring style, and back once there is room
+// (on by default; kept across Create/Destroy).
+void SetRingWhenCrowded(bool on);
+// The id of the monitor whose taskbar is at `pt` (screen coordinates), or empty when no taskbar is there. Used for
+// WidgetItem::hiddenOn.
+std::wstring MonitorIdAt(POINT pt);
+// Taskbars on screen (the main one plus one per other monitor that shows a taskbar).
+int TaskbarCount();
 // Which taskbars show the strip: L"all" (default), L"main", or the id of one other monitor from
 // OtherMonitors() (then only that monitor shows it). Kept across Create/Destroy.
 void SetMonitorChoice(const std::wstring& choice);
+// Also treat DisplayFusion's own taskbars (on monitors without a Windows taskbar) as other monitors' taskbars
+// (opt-in, off by default; kept across Create/Destroy). Does nothing while DisplayFusion is not running.
+void SetDisplayFusionTaskbars(bool on);
+// True while DisplayFusion shows at least one of its taskbars (whether or not the option above is on).
+bool DisplayFusionRunning();
 struct MonitorOption {
     std::wstring id;     // lasting monitor identity, stored in the settings
     std::wstring label;  // "Display 3 (right)"
@@ -109,4 +139,7 @@ bool SaveStripShot(const std::vector<WidgetItem>& items, int dpi, const std::wst
 // Re-checks the taskbar layout and moves the widget if needed; call about once a second.
 // Returns false when the taskbar it was attached to is gone.
 bool Reposition();
+
+// The taskbar's accent colour while "Show accent colour on Start and taskbar" is on; false when it is off.
+bool AccentColor(COLORREF& c);
 }

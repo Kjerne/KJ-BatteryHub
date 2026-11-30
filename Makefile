@@ -54,10 +54,24 @@ test: test-update-core test-update-win test-update-signature
 	./build/armorx_trend_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/kysona_hide_test.cpp -o build/kysona_hide_test.exe
 	./build/kysona_hide_test.exe
+	$(CXX) $(CXXFLAGS) tests/headset_chips_test.cpp src/drivers/headset_chips.cpp -o build/headset_chips_test.exe
+	./build/headset_chips_test.exe
+	$(CXX) $(CXXFLAGS) tests/launcher_reader_test.cpp src/drivers/darmoshark.cpp -o build/launcher_reader_test.exe
+	./build/launcher_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/cbmouse_reader_test.cpp src/drivers/aula.cpp -o build/cbmouse_reader_test.exe
+	./build/cbmouse_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/holtek_reader_test.cpp src/drivers/atk_bitmouse.cpp -o build/holtek_reader_test.exe
+	./build/holtek_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/autodetect_test.cpp src/drivers/autodetect.cpp -o build/autodetect_test.exe
+	./build/autodetect_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/kysona_not_compx_test.cpp -o build/kysona_not_compx_test.exe
+	./build/kysona_not_compx_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Isrc tests/airpods_protocol_test.cpp -o build/airpods_protocol_test.exe
 	./build/airpods_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/reading_freshness_test.cpp -o build/reading_freshness_test.exe
 	./build/reading_freshness_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/controller_idle_test.cpp -o build/controller_idle_test.exe
+	./build/controller_idle_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/myfinder_layout_test.cpp -o build/myfinder_layout_test.exe
 	./build/myfinder_layout_test.exe
 	$(CXX) $(CXXFLAGS) -static tests/composition_hit_test.cpp -o build/composition_hit_test.exe $(LIBS)
@@ -74,6 +88,10 @@ test: test-update-core test-update-win test-update-signature
 	./build/nuphy_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/maono_driver_test.cpp src/drivers/maono.cpp -o build/maono_driver_test.exe
 	./build/maono_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/playstation_driver_test.cpp src/drivers/playstation.cpp -o build/playstation_driver_test.exe
+	./build/playstation_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/hub_5565_headsets_test.cpp src/drivers/hub_5565_headsets.cpp -o build/hub_5565_headsets_test.exe
+	./build/hub_5565_headsets_test.exe
 	$(CXX) $(CXXFLAGS) tests/astro_driver_test.cpp src/drivers/astro.cpp -o build/astro_driver_test.exe
 	./build/astro_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/corsair_bragi_driver_test.cpp src/drivers/corsair.cpp -o build/corsair_bragi_driver_test.exe
@@ -84,6 +102,10 @@ test: test-update-core test-update-win test-update-signature
 	./build/pulsar_feinmann_test.exe
 	$(CXX) $(CXXFLAGS) tests/razer_barracuda_chroma_test.cpp src/drivers/razer_headset.cpp -o build/razer_barracuda_chroma_test.exe
 	./build/razer_barracuda_chroma_test.exe
+	$(CXX) $(CXXFLAGS) tests/razer_barracuda_x_test.cpp src/drivers/razer_headset.cpp -o build/razer_barracuda_x_test.exe
+	./build/razer_barracuda_x_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/bt_session_gate_test.cpp -o build/bt_session_gate_test.exe
+	./build/bt_session_gate_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/rapoo_protocol_test.cpp -o build/rapoo_protocol_test.exe
 	./build/rapoo_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/sony_inzone_protocol_test.cpp -o build/sony_inzone_protocol_test.exe
@@ -96,6 +118,10 @@ test: test-update-core test-update-win test-update-signature
 	./build/rawm_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/ninjutso_driver_test.cpp src/drivers/ninjutso.cpp -o build/ninjutso_driver_test.exe
 	./build/ninjutso_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/dareu_driver_test.cpp src/drivers/dareu.cpp -o build/dareu_driver_test.exe
+	./build/dareu_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/raigor_driver_test.cpp src/drivers/raigor.cpp -o build/raigor_driver_test.exe
+	./build/raigor_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/cherry_driver_test.cpp src/drivers/cherry.cpp -o build/cherry_driver_test.exe
 	./build/cherry_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/cherry_xtrfy_driver_test.cpp src/drivers/cherry.cpp -o build/cherry_xtrfy_driver_test.exe
@@ -112,18 +138,30 @@ test: test-update-core test-update-win test-update-signature
 	./build/alienware_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/audeze_driver_test.cpp src/drivers/audeze.cpp -o build/audeze_driver_test.exe
 	./build/audeze_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/roccat_driver_test.cpp src/drivers/roccat.cpp -o build/roccat_driver_test.exe
+	./build/roccat_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/mchose_modern_driver_test.cpp src/drivers/mchose_modern.cpp -o build/mchose_modern_driver_test.exe
 	./build/mchose_modern_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/mchose_v9pro_driver_test.cpp src/drivers/mchose_v9pro.cpp -o build/mchose_v9pro_driver_test.exe
 	./build/mchose_v9pro_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/mchose_driver_test.cpp src/drivers/mchose.cpp -o build/mchose_driver_test.exe
 	./build/mchose_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/mchose_keyboard_driver_test.cpp src/drivers/mchose_keyboard.cpp -o build/mchose_keyboard_driver_test.exe
+	./build/mchose_keyboard_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/ajazz_aj139_driver_test.cpp src/drivers/misc_mice.cpp src/drivers/xenta_protocol.cpp -o build/ajazz_aj139_driver_test.exe
+	./build/ajazz_aj139_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/vgn_driver_test.cpp src/drivers/vgn.cpp -o build/vgn_driver_test.exe
 	./build/vgn_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/beiying_driver_test.cpp src/drivers/eweadn.cpp -o build/beiying_driver_test.exe
 	./build/beiying_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/vaxee_driver_test.cpp src/drivers/vaxee.cpp -o build/vaxee_driver_test.exe
 	./build/vaxee_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/nzxt_driver_test.cpp src/drivers/nzxt.cpp -o build/nzxt_driver_test.exe
+	./build/nzxt_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/akg_driver_test.cpp src/drivers/akg.cpp -o build/akg_driver_test.exe
+	./build/akg_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/eightbitdo_driver_test.cpp src/drivers/eightbitdo.cpp -o build/eightbitdo_driver_test.exe
+	./build/eightbitdo_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/finalmouse_driver_test.cpp src/drivers/finalmouse.cpp -o build/finalmouse_driver_test.exe
 	./build/finalmouse_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/keychron_driver_test.cpp src/drivers/keychron.cpp -o build/keychron_driver_test.exe
@@ -146,6 +184,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/kysona_fb40_test.exe
 	$(CXX) $(CXXFLAGS) tests/hyperx_stinger_driver_test.cpp src/drivers/hyperx.cpp -o build/hyperx_stinger_driver_test.exe
 	./build/hyperx_stinger_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/hyperx_stinger2_driver_test.cpp src/drivers/hyperx.cpp -o build/hyperx_stinger2_driver_test.exe
+	./build/hyperx_stinger2_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/rongyuan_driver_test.cpp src/drivers/rongyuan.cpp -o build/rongyuan_driver_test.exe
 	./build/rongyuan_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/galaxy_buds_protocol_test.cpp -o build/galaxy_buds_protocol_test.exe
@@ -156,8 +196,16 @@ test: test-update-core test-update-win test-update-signature
 	./build/soundcore_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/logitech_g435_0adf_test.cpp -o build/logitech_g435_0adf_test.exe
 	./build/logitech_g435_0adf_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/logitech_g435_0acb_driver_test.cpp -o build/logitech_g435_0acb_driver_test.exe
+	./build/logitech_g435_0acb_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/logitech_g735_driver_test.cpp src/drivers/logitech_g735.cpp -o build/logitech_g735_driver_test.exe
+	./build/logitech_g735_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Isrc tests/xenta_protocol_test.cpp src/drivers/xenta_protocol.cpp -o build/xenta_protocol_test.exe
 	./build/xenta_protocol_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/coarse_level_test.cpp -o build/coarse_level_test.exe
+	./build/coarse_level_test.exe
+	$(CXX) $(CXXFLAGS) tests/playstation_ds4_usb_test.cpp src/drivers/playstation.cpp -o build/playstation_ds4_usb_test.exe
+	./build/playstation_ds4_usb_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/incott_protocol_test.cpp -o build/incott_protocol_test.exe
 	./build/incott_protocol_test.exe
 	$(CXX) $(CXXFLAGS) -Isrc tests/incott_driver_test.cpp src/drivers/misc_mice.cpp src/drivers/xenta_protocol.cpp -o build/incott_driver_test.exe
@@ -166,6 +214,16 @@ test: test-update-core test-update-win test-update-signature
 	./build/labels_test.exe
 	$(CXX) $(CXXFLAGS) tests/brands_test.cpp src/brands.cpp -o build/brands_test.exe
 	./build/brands_test.exe
+	$(CXX) $(CXXFLAGS) tests/hid_events_test.cpp src/drivers/event_decoders.cpp src/drivers/logitech_events.cpp -o build/hid_events_test.exe
+	./build/hid_events_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/g435_estimate_test.cpp -o build/g435_estimate_test.exe
+	./build/g435_estimate_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/battery_intelligence_test.cpp src/battery_intelligence.cpp src/i18n.cpp -o build/battery_intelligence_test.exe
+	./build/battery_intelligence_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/dashboard_model_test.cpp src/battery_intelligence.cpp src/i18n.cpp -o build/dashboard_model_test.exe
+	./build/dashboard_model_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/multi_battery_test.cpp -o build/multi_battery_test.exe
+	./build/multi_battery_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/xbox_bluetooth_identity_test.cpp -o build/xbox_bluetooth_identity_test.exe
 	./build/xbox_bluetooth_identity_test.exe
 	$(CXX) $(CXXFLAGS) tests/jabra_driver_test.cpp src/drivers/jabra.cpp -o build/jabra_driver_test.exe
@@ -176,6 +234,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/gamesir_ble_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/fastpair_stream_test.cpp -o build/fastpair_stream_test.exe
 	./build/fastpair_stream_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/headset_settings_test.cpp -o build/headset_settings_test.exe
+	./build/headset_settings_test.exe
 
 test-update-core:
 	@mkdir -p build
@@ -189,8 +249,8 @@ test-update-signature: build/version.h
 
 test-update-win: build/version.h build/app_res.o
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall tests/update_win_test.cpp src/update_core.cpp src/update_signature.cpp src/i18n.cpp build/app_res.o \
-	    -o build/update_win_test.exe -lwinhttp -lbcrypt -lcomctl32 -lversion -lole32
+	$(CXX) -std=c++17 -O2 -Wall -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 tests/update_win_test.cpp src/update_core.cpp src/update_signature.cpp src/i18n.cpp src/ui_dialog.cpp src/theme.cpp build/app_res.o \
+	    -o build/update_win_test.exe -lwinhttp -lbcrypt -lcomctl32 -lversion -lole32 -ldwmapi -lgdi32
 	./build/update_win_test.exe
 
 FORCE:

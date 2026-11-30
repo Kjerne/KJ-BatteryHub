@@ -6,6 +6,7 @@
 #include "i18n.h"
 #include "memory_trim.h"
 #include "theme.h"
+#include "ui_dialog.h"
 
 #include <commdlg.h>
 #include <commctrl.h>
@@ -728,13 +729,13 @@ LRESULT CALLBACK ViewProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             }
             switch (id) {
                 case kClear:
-                    if (!g_demo && MessageBoxW(w, T(L"Clear battery history for this device?"),
+                    if (!g_demo && ui::Message(w, T(L"Clear battery history for this device?"),
                                                T(L"Battery history"), MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         Store before = g_store;
                         g_store.Clear(g_key);
                         if (!Rewrite()) {
                             g_store = std::move(before);
-                            MessageBoxW(w, T(L"Could not save history changes."),
+                            ui::Message(w, T(L"Could not save history changes."),
                                         T(L"Battery history"), MB_OK | MB_ICONWARNING);
                         }
                     }
@@ -799,6 +800,34 @@ void Initialize(bool demo) {
 }
 
 const std::set<std::wstring>& KeysAtStartup() { return g_keysAtStartup; }
+
+bool ClearDevice(const std::wstring& key) {
+    if (g_demo) return true;
+    bool any = false;
+    for (const auto& s : g_store.samples) any |= s.key == key;
+    if (!any) return true;
+    Store before = g_store;
+    g_store.Clear(key);
+    if (!Rewrite()) {
+        g_store = std::move(before);
+        return false;
+    }
+    if (g_view && key == g_key) InvalidateRect(g_view, nullptr, FALSE);
+    return true;
+}
+
+std::set<std::wstring> Keys() {
+    std::set<std::wstring> out;
+    for (const auto& s : g_store.samples) out.insert(s.key);
+    return out;
+}
+
+long long LastReadingTime(const std::wstring& key) {
+    long long t = 0;
+    for (const auto& s : g_store.samples)
+        if (s.key == key && s.timestamp > t) t = s.timestamp;
+    return t;
+}
 
 void Observe(const std::wstring& key, int percent, bool charging) {
     if (g_demo) return;
@@ -961,7 +990,7 @@ bool ExportCsv(HWND owner, const std::wstring& key, const std::wstring& name, in
     if (g_demo) return false;  // --demo readings are made up; never save them as a history file
     const std::vector<Sample> points = Readings(key, since, until);
     if (points.empty()) {
-        MessageBoxW(owner, T(L"No readings in this period"), T(L"Battery history"), MB_OK | MB_ICONINFORMATION);
+        ui::Message(owner, T(L"No readings in this period"), T(L"Battery history"), MB_OK | MB_ICONINFORMATION);
         return false;
     }
     std::wstring file = name + L" battery history.csv";
@@ -1000,22 +1029,23 @@ bool ExportCsv(HWND owner, const std::wstring& key, const std::wstring& name, in
     HANDLE out = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     const bool ok = out != INVALID_HANDLE_VALUE && WriteAll(out, csv);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
-    if (!ok) MessageBoxW(owner, T(L"Could not save the file."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
+    if (!ok) ui::Message(owner, T(L"Could not save the file."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
     return ok;
 }
 
 bool ClearDevice(HWND owner, const std::wstring& key) {
     if (g_demo || key.empty()) return false;
-    if (MessageBoxW(owner, T(L"Clear battery history for this device?"), T(L"Battery history"), MB_YESNO | MB_ICONQUESTION) != IDYES)
+    if (ui::Message(owner, T(L"Clear battery history for this device?"), T(L"Battery history"), MB_YESNO | MB_ICONQUESTION) != IDYES)
         return false;
     Store before = g_store;
     g_store.Clear(key);
     if (!Rewrite()) {
         g_store = std::move(before);
-        MessageBoxW(owner, T(L"Could not save history changes."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
+        ui::Message(owner, T(L"Could not save history changes."), T(L"Battery history"), MB_OK | MB_ICONWARNING);
         return false;
     }
     if (g_view && key == g_key) InvalidateRect(g_view, nullptr, FALSE);
     return true;
 }
+const Store& GetStore() { return g_store; }
 } // namespace battery_history

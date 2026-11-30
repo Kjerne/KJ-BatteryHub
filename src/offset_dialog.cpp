@@ -1,5 +1,6 @@
 #include "offset_dialog.h"
 #include "i18n.h"
+#include "ui_dialog.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -84,7 +85,7 @@ LRESULT CALLBACK OffsetProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     std::wstring text = TF(L"Enter a whole number from {min} to {max}.",
                                            { { L"min", std::to_wstring(kMinTaskbarOffset) },
                                              { L"max", std::to_wstring(kMaxTaskbarOffset) } });
-                    MessageBoxW(hwnd, text.c_str(), T(L"Position on the taskbar"), MB_OK | MB_ICONINFORMATION);
+                    ui::Message(hwnd, text.c_str(), T(L"Position on the taskbar"), MB_OK | MB_ICONINFORMATION);
                     SetFocus(state->edit);
                     return 0;
                 }

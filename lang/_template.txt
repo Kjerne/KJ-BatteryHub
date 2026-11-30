@@ -104,6 +104,7 @@ Keep last known battery for mice =
 Move to tray when no devices =
 Show disconnected devices =
 Dim sleeping devices =
+Show time to empty in the menu and tooltips =
 Record battery history =
 Keep battery history =
 {days} days =
@@ -139,6 +140,7 @@ Main monitor only =
 {monitor} only = 
 Chosen monitor (not connected, shown on main) = 
 Show the widget on = 
+Also on DisplayFusion taskbars = 
 Brand colors (Razer green, Logitech blue, ...) = 
 Glow behind colored icons = 
 Windhawk (experimental) = 
@@ -187,6 +189,10 @@ Close =
 The full report is copied. Paste it into a GitHub issue if we ask for more details. =
 Collecting the full report (this takes about 10 seconds)... = 
 request support for a device = 
+
+# Bug report window ("Report a bug...")
+Report a bug... =
+Try to read unknown devices (experimental) = 
 Other monitor = 
 Display {number} = 
 
@@ -272,10 +278,10 @@ Update check cancelled or timed out. =
 Update check failed - try again... = 
 Update download cancelled. = 
 Windows needs to restart before this update is complete. Your computer will not restart automatically. = 
-BatteryHub could not reopen. Please start it manually or repair the installation. = 
-BatteryHub is up to date. = 
-BatteryHub update = 
-BatteryHub will close briefly while the update is installed. = 
+KJ-BatteryHub could not reopen. Please start it manually or repair the installation. = 
+KJ-BatteryHub is up to date. = 
+KJ-BatteryHub update = 
+KJ-BatteryHub will close briefly while the update is installed. = 
 Display settings = 
 Last reading: {age} =
 Delayed reading: {age} =
@@ -333,3 +339,120 @@ More devices ({count}) =
 Forget device... = 
 Forget device = 
 Forget {name}? Its battery history, its own name, its place and its battery alert are removed, and it is hidden. = 
+# Now playing on the taskbar
+
+# Alerts and device dashboard (PR #3946), G435 estimate (PR #632)
+Battery almost empty =
+Battery critically low =
+{name} is at {percent}%. Charge it now. =
+Connect the headset over Bluetooth once to calibrate the estimate =
+Battery level appears while Steam or a game uses the controller =
+Fully charged =
+{name} is fully charged. =
+View in dashboard... =
+Notify when fully charged =
+Warn again at 10% and 5% =
+Device dashboard... =
+No devices connected or previously detected. =
+Disconnected =
+Fully charged ✓ =
+Charging ⚡ =
+Sleeping =
+Connected =
+Reading unavailable =
+Drain: {rate} · Remaining: ~{hrs} h =
+Currently charging · Runtime estimate paused =
+Drain: {reason} =
+Click card for full device details → =
+No device selected. =
+Battery Drain Rate =
+Insufficient reliable history. =
+Full-Charge Runtime & Battery Health =
+Battery Health: {status} =
+* Health tracking applies only when hardware reports valid capacity data. =
+Independent Battery Components =
+Battery History Trend (Last 7 Days) =
+7 days ago =
+Recent Charging Sessions =
+No charging sessions recorded yet. =
+Battery Consumption Comparison =
+Compare battery consumption across devices over comparable observation periods. =
+Notice: Comparisons are percentage-based (%/day). Devices with larger battery capacities may consume more energy (mWh) per percentage point. =
+Charging Session History =
+Locally recorded charging sessions across all wireless devices. =
+No charging sessions recorded yet. Plug in a device to record history. =
+Insufficient data =
+Insufficient observation period =
+Drain rate outside normal range =
+{name} has lost {drop}% battery in the last {hours} hours. At this rate, approximately {rem} hours remain. =
+Estimated full-charge runtime: {runtime} =
+Recent session: {runtime} =
+Historical average: {runtime} =
+Battery health unavailable =
+~{days} days =
+
+# Mute hotkeys
+
+# Keyboard shortcuts window
+not connected = 
+On = 
+Status = 
+Microphone = 
+
+# Device menu: look, joined connections, measurements; placement; updates
+Custom icon... = 
+Use the built-in icon = 
+Images = 
+This picture cannot be read. Choose an ICO, PNG, BMP, GIF or JPEG file. = 
+Red at or below = 
+Separate the connections again = 
+Battery only (no history, statistics or forecast) = 
+Reset measurements... = 
+Only the level of {name} will be shown: nothing is recorded or worked out for it, and its battery history and statistics are deleted now. Continue? = 
+Delete the battery history and statistics of {name}? Measuring starts again from now. = 
+Show connection icons (2.4 GHz, Bluetooth, USB) = 
+Next to the taskbar apps = 
+Height on the taskbar = 
+{px} px up = 
+{px} px down = 
+Centred = 
+Switch to the ring style when there is no room = 
+
+# Disconnect idle Bluetooth controllers (opt-in)
+Disconnect idle Bluetooth controllers =
+After {minutes} minutes without input =
+They stay paired: press the home button to reconnect =
+Never disconnect this controller when idle =
+Controller disconnected =
+Disconnected {name} after {minutes} min idle =
+
+# Headset settings through HeadsetControl (opt-in)
+Headset controls (HeadsetControl) = 
+Headset settings = 
+Lights = 
+Sidetone = 
+High = 
+Auto power-off = 
+Never = 
+Voice prompts = 
+Equalizer preset = 
+Preset {number} = 
+HeadsetControl was not found. = 
+{setting} changed on {name}. = 
+Could not change {setting} on {name}: {error} = 
+
+# App volumes (per-app volume mixer)
+
+# The panel: per-device colours, joined connections, device support
+Red at or below: {value} = 
+Join with {device} = 
+Device support = 
+
+# The panel: minimize and close buttons
+Yes = 
+No = 
+Minimize only = 
+
+Close KJ-BatteryHub = 
+Close KJ-BatteryHub? The taskbar levels, tray icons and battery alerts stop too. = 
+OK = 

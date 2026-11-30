@@ -73,7 +73,7 @@ void PollSinowealthReceiver(PollContext& ctx);  // Redragon M602-KS receiver (25
 void PollDarkrim(PollContext& ctx);   // DARKRIM SHADOW receiver (3654:6901)
 void PollGlorious(PollContext& ctx);  // also Hitscan
 void PollAula(PollContext& ctx);      // AULA F75 / F87 Pro / F99 / HERO 68 Air keyboards, SC580 mouse (before Kysona)
-void PollEweadn(PollContext& ctx);    // EWEADN S7 / S9 mice (372E:103D receiver, 372E:1027 S9 Ultra cable)
+void PollEweadn(PollContext& ctx);    // EWEADN S7 / S9 mice (receiver 372E:1026/1033/103D/1055, cable 372E:1027/1029/105E/108D)
 void PollAulaMouse(PollContext& ctx); // AULA X9 Ultra on the shared AULA-8K receiver
 void PollAulaHeadset(PollContext& ctx); // AULA A7Pro over its 2.4 GHz receiver
 void PollDareu(PollContext& ctx);     // DAREU EM901X receiver / cable, A84 keyboard, A980 Pro, Sharkoon SGM50W (split feature/input collections)
@@ -100,6 +100,7 @@ void PollSteelSeriesElite(PollContext& ctx);  // SteelSeries Arctis Nova Elite b
 void PollAudeze(PollContext& ctx);        // Audeze Maxwell (VID 3329): PC / Xbox / Maxwell 2 dongles or cable
 void PollEndorfy(PollContext& ctx);       // ENDORFY Viro Wireless dongle (3738:0072), Airoha RACE battery query
 void PollTurtleBeach(PollContext& ctx);   // Turtle Beach Stealth 700 Gen 3 (10F5:2251 / 2262 transmitters, 2253 cable)
+void PollRoccat(PollContext& ctx);        // ROCCAT Syn Max Air headset on its receiver (1E7D:3A3F)
 void PollAkg(PollContext& ctx);           // AKG N9 Hybrid on its USB dongle (0ECB:20D9), Airoha RACE battery query
 void PollNzxt(PollContext& ctx);          // NZXT Lift Elite Wireless (1E71:2101 / 2129)
 void PollPlantronics(PollContext& ctx);   // Poly / Plantronics headsets behind the BT600 adapter (047F)
@@ -150,7 +151,10 @@ void PollAtkBitmouse(PollContext& ctx);  // ATK / VXE NK NANO dongle 373B:1216, 
 void PollChimera(PollContext& ctx);      // Chimera V2 mouse (3554:F512, before Kysona, same vendor id)
 void PollKysona(PollContext& ctx);    // also Pulsar, ATK / VXE, Hitscan Hyperlight
 void PollHyperX(PollContext& ctx);
+void PollLogitechG435Jieli(PollContext& ctx);  // G435 on the Jieli 4C4A:4155 receiver: Bluetooth-calibrated estimate (PR #632)
 void PollLogitechG435(PollContext& ctx);  // G435 headset on the 046D:0ADF dongle (not HID++)
+void PollLogitechG435Acb(PollContext& ctx);  // G435 headset on the older 046D:0ACB dongle: rare, audio-gated reads
+void PollLogitechG735(PollContext& ctx);  // G735 headset on the 046D:0AD8 dongle (Centurion HID++ in report F2)
 void PollAstro(PollContext& ctx);  // A50 X / Gen 5 vendor protocol (before generic Logitech)
 void PollLogitech(PollContext& ctx);
 void PollRazer(PollContext& ctx);
@@ -181,12 +185,31 @@ void PollMoondrop(PollContext& ctx);   // MOONDROP GM01 Pro headset (WalkPlay 2.
 void PollAlienware(PollContext& ctx);  // Alienware AW920H headset on its 2.4 GHz dongle (413C:A515)
 void PollPressPlayIcarus(PollContext& ctx);  // ICARUS V2 Nearlink on its 7768:6434 receiver
 void PollScyrox(PollContext& ctx);        // Scyrox V12M on its 2.4 GHz receiver (395A:0006), read-only profile read
+void PollLogitechCenturion(PollContext& ctx);  // G PRO X 2 / G522 / ASTRO A20 X (046D:0AF7 / 0B18 / 0B35), Centurion on FFA0
+void PollLogitechG321(PollContext& ctx);       // G321 LIGHTSPEED (046D:0B39), FF00:0212 relay
+void PollSonyPulse3d(PollContext& ctx);        // PULSE 3D (054C:0D5E), Gold / Platinum wireless (12BA:0035 / 0050), listen-only
+void PollRazerKrakenV3Pro(PollContext& ctx);   // Kraken V3 Pro (1532:052C) over the dongle's serial port
+void PollHub5565Headsets(PollContext& ctx);    // MCHOSE X9 / V9 Turbo+, ATK N9 V2, VXE V1, Havit H2039BG (55 65 on FF90), before Kysona
+void PollHecateG5(PollContext& ctx);           // HECATE G5 Max (35BB:A00B receiver / A211 cable)
+void PollMojhon(PollContext& ctx);             // MOJHON gamepads (E2B7:122C), before the XInput fallback
+void PollAjazzAj200p(PollContext& ctx);        // AJAZZ AJ200 / AJ200P NL AI receivers (VID 363C)
+void PollSonixFefc(PollContext& ctx);          // AJAZZ AK820 MAX / AULA F87 Pro V2C on the SONiX 0C45:FEFC receiver
+void PollVgnTurbo(PollContext& ctx);           // VGN Dragonfly Turbo mice (391D "kc2"), before the VGN client
+void PollHidBatteryClass(PollContext& ctx);    // QCY H3 Pro (3654:4A55) through the Windows HID battery class
+void PollFnatic(PollContext& ctx);             // FNATIC BOLT (2F0E:0203 receiver / 0204 cable)
+void PollEweadnX23(PollContext& ctx);          // EWEADN X23 Pro (04F3:026F), listen-only
+void PollSteelSeriesOmni(PollContext& ctx);    // Arctis Nova Pro Omni (1038:2290 / 2270)
+void PollMotoBuds(PollContext& ctx);           // Motorola Moto Buds over RFCOMM, before the Bluetooth fallback
 // Fallbacks.
 void PollHeadsetControl(PollContext &ctx); // only if headsetcontrol.exe is installed
 std::wstring HidContainer(const std::wstring& path);  // container id of the physical device behind a HID path
+// Sets btContainer on listed Bluetooth game controllers a driver did not tag (e.g. Xbox pads via WGI).
+void TagBluetoothControllers(PollContext& ctx);
 void PollUnsupported(PollContext& ctx);  // last: wireless mice / keyboards no driver could read, flagged `unsupported`
 void PollArmorX(PollContext& ctx);  // BigBigWon Armor X Pro: level over Bluetooth LE while on its 045E:0B12 dongle
 void PollGenericHid(PollContext &ctx);
+void SetAutoDetectEnabled(bool on);  // the menu option; off by default
+void PollAutoDetect(PollContext& ctx);  // unclaimed devices with the exact layout of a shared protocol family
 void PollBluetooth(PollContext &ctx);
 void PollXInput(PollContext &ctx);
 void PollMaono(PollContext &ctx);
