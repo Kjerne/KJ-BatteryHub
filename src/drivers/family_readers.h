@@ -8,7 +8,7 @@
 bool KysonaQuery(HidDev& device, BYTE command, std::vector<BYTE>& reply);
 
 // Raigor FFB5 status page (raigor.cpp): true with the level from chunk 94 or a wake announcement.
-bool RaigorQueryBattery(HidDev& device, int& percent);
+bool RaigorQueryBattery(HidDev& device, int& percent, bool& connected);
 
 // Nordic FFA0 feature report 05, command 15 status (sprime.cpp; Ninjutso Sora V2 speaks it too).
 // Fills connected / percent / charging / full; true when the device answered.

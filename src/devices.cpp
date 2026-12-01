@@ -54,6 +54,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollAula(ctx);       // before Kysona (shares the 3554 vendor id) and SONiX (shares 05AC:024F)
     PollAulaMouse(ctx);
     PollAulaHeadset(ctx);
+    PollAulaX5(ctx);
     PollEweadn(ctx);     // BeiYing mice: EWEADN S9 on 372E:1026/1033/103D/1055 receivers or 1027/1029/105E/108D cables, RK M3 on 1019 / 102A (AULA keeps 106C)
     PollDareu(ctx);
     PollPiao(ctx);       // IPI PIAO mouse on 372E:1014 receiver (and wired 1015/1028/1056)
@@ -180,6 +181,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollGenericHid(ctx);
     PollAutoDetect(ctx);  // after every vendor driver and the standard battery check: shared protocol families
     PollArmorX(ctx);  // claims 045E:0B12 so the Xbox fallback skips the dongle's fake "Full" (PR #145)
+    PollXboxHeadset(ctx);
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"
     TagBluetoothControllers(ctx);  // for "Disconnect idle Bluetooth controllers"

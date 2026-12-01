@@ -14,7 +14,10 @@
 //  * Ajazz AJ179 family (VID 249A receiver, 248A cable, interface 2): unnumbered 32-byte report,
 //    command 10 (device info, answered by the receiver): reply [10][00 = ok]..., [4..7] model id,
 //    [12] charging, [13] percent, [14] mouse connected (receiver), [31] = sum([4..30]).
-//    From github.com/Rockeyxx/aj179-linux (docs/PROTOCOL.md).
+//    From github.com/Rockeyxx/aj179-linux (docs/PROTOCOL.md). Every 249A product is probed, which covers the
+//    AJ179-family receiver 249A:5C2F (AJAZZ AJ159P, MEETION mice on FF01:0010, Red Square Airox SE = model
+//    "G300") listed by ferloom/Wireless-Device-Battery-Monitor (src/drivers/ajazz_aj179.rs); a reply whose
+//    data length [3] is 0 is our own request read back and is skipped, as there.
 //  * AJAZZ AJ-series mice on the SONiX vendor id 3151 (AJ159 PRO / APEX and siblings), for receivers that
 //    are not in the Rongyuan list: the Rongyuan driver runs first and reads 3151:5007 (the AJ159 APEX 8K
 //    dock) and the other receivers it knows, with the mouse model from its device id. The dongle
@@ -282,7 +285,8 @@ void PollAjazz(PollContext& ctx) {
                 if (!d.Write({ 0x00, 0x10 })) continue;  // report id 0, command 10, zero payload (checksum 0)
                 std::vector<BYTE> r;
                 bool ok = ReadUntil(d, r, 1500, [](const std::vector<BYTE>& r) {
-                    if (r.size() < 32 || r[0] != 0x10 || r[1] != 0x00) return false;
+                    // r[3] is the data length: 0 in our own request read back (sums to 0 as well).
+                    if (r.size() < 32 || r[0] != 0x10 || r[1] != 0x00 || r[3] == 0) return false;
                     unsigned sum = 0;
                     for (int i = 4; i <= 30; i++) sum += r[i];
                     return (BYTE)sum == r[31];
@@ -292,7 +296,8 @@ void PollAjazz(PollContext& ctx) {
                 s.key = L"ajazz:" + Hex4(vid) + L":" + Hex4(pid);
                 std::string model;
                 for (int i = 4; i < 8 && r[i] >= 0x20 && r[i] < 0x7F; i++) model += (char)r[i];
-                s.name = model.size() == 4 && model[0] == 'M' ? L"Ajazz AJ" + std::wstring(model.begin() + 1, model.end()) : L"Ajazz mouse";
+                if (model == "G300") s.name = L"Red Square Airox SE";  // ferloom/Wireless-Device-Battery-Monitor (ajazz_aj179.rs), verified there
+                else s.name = model.size() == 4 && model[0] == 'M' ? L"Ajazz AJ" + std::wstring(model.begin() + 1, model.end()) : L"Ajazz mouse";
                 s.kind = DeviceKind::Mouse;
                 bool receiver = vid == 0x249A;
                 s.via = receiver ? L"2.4 GHz receiver" : L"USB cable";

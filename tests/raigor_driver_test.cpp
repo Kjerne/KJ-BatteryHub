@@ -33,9 +33,10 @@ static PollContext Poll(HidColl c, std::deque<std::vector<BYTE>> f) {
 }
 int main() {
     for (USHORT pid : {USHORT(0x0066), USHORT(0x0064)}) {
-        for (BYTE level : {BYTE(0), BYTE(64), BYTE(100)}) {
+        for (BYTE level : {BYTE(1), BYTE(63), BYTE(100)}) {
             auto ctx = Poll(Collection(pid), {Page(level)});
             assert(ctx.out.size() == 1 && ctx.out[0].percent == level && !ctx.out[0].charging);
+            assert(ctx.out[0].connected);
             assert(ctx.out[0].key == L"raigor:1EA7:" + Hex4(pid));
             assert(ctx.out[0].graceSec == 1800);
             PollRaigor(ctx); assert(opens == 1 && writes == 1);
@@ -49,6 +50,14 @@ int main() {
         c.pid = 0x0066;  // only the reported product id
         ctx = Poll(c, {Page(57)});
         assert(ctx.out.empty() && opens == 0);
+    }
+    {  // 40 is the link flag, not 64 % (#904); 00 means the mouse is off
+        auto ctx = Poll(Collection(), {Page(0x40)});
+        assert(ctx.out.size() == 1 && ctx.out[0].percent == -1 && ctx.out[0].connected);
+        ctx = Poll(Collection(), {Page(0)});
+        assert(ctx.out.size() == 1 && ctx.out[0].percent == -1 && !ctx.out[0].connected);
+        ctx = Poll(Collection(), {{0xB5, 0x67, 1, 2, 3, 4, 9, 0}});
+        assert(ctx.out.size() == 1 && !ctx.out[0].connected);
     }
     auto ctx = Poll(Collection(), {{0xB5, 0x67, 1, 2, 3, 4, 9, 42}});
     assert(ctx.out.size() == 1 && ctx.out[0].percent == 42);

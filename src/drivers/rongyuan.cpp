@@ -22,6 +22,14 @@
 // None of these change a setting: F6 only picks which paired device the receiver forwards to, and it is sent
 // only while the keyboard slot is empty. Model ids from the same web driver's device table; 1755 was read
 // from an AJ159 APEX on its 8K dock (3151:5007), which reported 100% in the status byte the web driver also uses.
+//
+// Keyboards on their USB cable (CAROTMAS Mars68 PRO, 3151:5030) are only asked whether they charge, with the
+// read-only command 82 of the official CAROTMAS driver (Rongyuan keyboard class, getPowerIsCharging):
+//   SetFeature [00 82 00 00 00 00 00 00 7D ...]   byte 8 = FF - sum(bytes 1..7)
+//   GetFeature [00 82 .. CH ...]                    CH = 1 while charging
+// No level is read over the cable; on the cable and not charging means charged. The id is shared with other
+// keyboards, so the USB product name is used when there is one. Ported from
+// ferloom/Wireless-Device-Battery-Monitor (src/drivers/rongyuan.rs, CABLES); not tried on hardware here.
 #include "drivers.h"
 
 #include <algorithm>
@@ -72,6 +80,63 @@ const UINT kReceivers[] = {
 bool IsReceiver(USHORT vid, USHORT pid) {
     UINT key = ((UINT)vid << 16) | pid;
     return std::find(std::begin(kReceivers), std::end(kReceivers), key) != std::end(kReceivers);
+}
+
+struct Cable {
+    USHORT vid, pid;
+    const wchar_t* name;  // used when the keyboard has no USB product name
+};
+const Cable kCables[] = { { 0x3151, 0x5030, L"CAROTMAS Mars68 PRO" } };
+constexpr BYTE kChargingCommand = 0x82;
+
+// Reply to command 82: 1 = charging, 0 = not charging, -1 = not that reply.
+int ParseCharging(const std::vector<BYTE>& r) {
+    if (r.size() < 4 || r[0] != 0 || r[1] != kChargingCommand) return -1;
+    return r[3] == 1 ? 1 : 0;
+}
+
+int QueryCharging(HidDev& d) {
+    std::vector<BYTE> cmd(std::max<size_t>(d.coll().featLen(), 9), 0), r;
+    cmd[1] = kChargingCommand;
+    BYTE sum = 0;
+    for (int i = 1; i < 8; i++) sum += cmd[i];
+    cmd[8] = (BYTE)(0xFF - sum);
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt) Sleep(100);
+        if (!d.SetFeature(cmd)) return -1;
+        Sleep(20);
+        if (d.GetFeature(0, r)) {
+            int charging = ParseCharging(r);
+            if (charging >= 0) return charging;
+        }
+    }
+    return -1;
+}
+
+void PollCables(PollContext& ctx) {
+    for (const auto& cable : kCables) {
+        if (ctx.IsClaimed(cable.vid, cable.pid)) continue;
+        for (const HidColl* c : ctx.Find(cable.vid, cable.pid, [](const HidColl& c) {
+                 return c.page() == 0xFFFF && c.usage() == 0x0002 && c.featLen() >= 9;
+             })) {
+            HidDev d;
+            if (!d.OpenFeatureOnly(*c)) continue;
+            int charging = QueryCharging(d);
+            if (charging < 0) continue;
+            std::wstring product = HidProduct(*c);
+            size_t first = product.find_first_not_of(L" \t"), last = product.find_last_not_of(L" \t");
+            product = first == std::wstring::npos ? L"" : product.substr(first, last - first + 1);
+            DeviceStatus s;
+            s.key = L"rongyuan:" + Hex4(cable.vid) + L":" + Hex4(cable.pid) + L":cable";
+            s.name = product.empty() ? cable.name : product;
+            s.kind = DeviceKind::Keyboard;
+            s.via = L"USB cable";
+            s.charging = charging == 1;
+            s.full = !s.charging;
+            ctx.Add(s, cable.vid, cable.pid);
+            break;
+        }
+    }
 }
 
 // Product string without link or device-type words: "AJAZZ 2.4G 8K" -> "AJAZZ", "2.4G Wireless Receiver" -> "",
@@ -140,6 +205,7 @@ UINT ReadMouseId(HidDev& d) {
 }  // namespace
 
 void PollRongyuan(PollContext& ctx) {
+    PollCables(ctx);
     std::vector<std::pair<USHORT, USHORT>> products;
     for (const auto& c : ctx.colls)
         if (IsReceiver(c.vid, c.pid) && !ctx.IsClaimed(c.vid, c.pid) &&

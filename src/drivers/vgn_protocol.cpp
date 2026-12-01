@@ -126,6 +126,22 @@ size_t BuildYongjiaxinRequest(uint8_t* out, size_t cap, uint8_t cmd) {
     return 64;
 }
 
+size_t BuildYongjiaxinAj139Request(uint8_t* out, size_t cap) {
+    // 55 30 A5 <sum of bytes 4..63> 2E: the AJAZZ AJ139 battery read, which the Dragonfly 3 Pro
+    // receiver (391D:1A03) was seen answering on hardware (AA 30 .. LL PP) -- ferloom/Wireless-
+    // Device-Battery-Monitor, src/drivers/ajazz_aj139.rs (issue #272).
+    if (!out || cap < 64) return 0;
+    memset(out, 0, 64);
+    out[0] = 0x55;
+    out[1] = 0x30;
+    out[2] = 0xA5;
+    out[4] = 0x2E;
+    unsigned sum = 0;
+    for (int i = 4; i < 64; i++) sum += out[i];
+    out[3] = (uint8_t)(sum & 0xFF);
+    return 64;
+}
+
 size_t BuildTjxRequest(uint8_t* out, size_t cap, uint8_t cmd) {
     if (!out || cap < 63) return 0;
     memset(out, 0, 63);
@@ -258,13 +274,27 @@ Reading DecodeYongjiaxin(const uint8_t* reply, size_t size, uint8_t reportId) {
     size_t off = SkipReportId(reply, size, reportId);
     if (!reply || size < off + 10) return r;
     const uint8_t* d = reply + off;
-    if (d[0] != 0x55 || d[1] != 0x30) return r;
+    // The client expects its own 55 30 header back; the Dragonfly 3 Pro receiver was seen on
+    // hardware answering AA 30 instead, as the AJAZZ AJ139 and MCHOSE G3 on the same chip do
+    // (ferloom/Wireless-Device-Battery-Monitor, ajazz_aj139.rs), so both are accepted.
+    const bool aa = d[0] == 0xAA;
+    if ((!aa && d[0] != 0x55) || d[1] != 0x30) return r;
+    // A 55 30 frame with nothing after the header, or with A5 2E 2E, is one of our own requests
+    // read back, not a level.
+    if (!aa) {
+        static const uint8_t bare[3] = { 0x00, 0x00, 0x00 };
+        static const uint8_t aj139[3] = { 0xA5, 0x2E, 0x2E };
+        const bool tailZero = std::all_of(d + 5, d + 10, [](uint8_t b) { return b == 0; });
+        if (tailZero && (memcmp(d + 2, bare, 3) == 0 || memcmp(d + 2, aj139, 3) == 0)) return r;
+    }
     // The client jumps to byte 8 of the frame: [0] is the level, [1] is set on a cable link.
     int level = d[8];
     if (!Plausible(level)) return r;
+    // On the AA 30 reply a level of 0 is the receiver without its mouse (off or out of range).
+    if (aa && level == 0) return r;
     r.answered = true;
     r.percent = level;
-    r.wired = d[9] == 1;
+    r.wired = aa ? d[9] != 0 : d[9] == 1;
     r.charging = r.wired;
     return r;
 }
@@ -318,6 +348,13 @@ Reading DecodeBeiyingOutput(const uint8_t* reply, size_t size, uint8_t /*reportI
     if (!reply || size < off + 5) return r;
     const uint8_t* d = reply + off;
     if (d[0] != 0x4A) return r;  // battery reply marker
+    // Our own request read back (4A 01, zeros, checksum) is not a 0% reply; from
+    // ferloom/Wireless-Device-Battery-Monitor, src/drivers/vgn_beiying.rs.
+    if (size >= off + 19) {
+        uint8_t echo[19];
+        BuildBeiyingOutputRequest(echo, sizeof(echo), 0x4A, 0x01, 19);
+        if (memcmp(d, echo, sizeof(echo)) == 0) return r;
+    }
     int level = d[4];
     if (!Plausible(level)) return r;
     r.answered = true;

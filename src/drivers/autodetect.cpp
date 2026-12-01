@@ -155,8 +155,10 @@ bool ReadCompx(const HidColl& collection, DeviceStatus& status) {
 bool ReadRaigor(const HidColl& collection, DeviceStatus& status) {
     HidDev device;
     int percent = -1;
-    if (!device.Open(collection) || !RaigorQueryBattery(device, percent)) return false;
+    bool connected = true;
+    if (!device.Open(collection) || !RaigorQueryBattery(device, percent, connected)) return false;
     status.percent = percent;
+    status.connected = connected;
     return true;
 }
 

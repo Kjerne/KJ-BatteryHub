@@ -117,6 +117,30 @@ int main() {
         reply[9] = 88;
         Reading r = DecodeYongjiaxin(reply.data() + 1, reply.size() - 1, 0);
         assert(r.answered && r.percent == 88 && !r.wired);
+
+        // Our own 55 30 request read back is not a 0% reply.
+        std::uint8_t body[64] = {};
+        assert(BuildYongjiaxinRequest(body, sizeof(body), 0x30) == 64);
+        assert(!DecodeYongjiaxin(body, sizeof(body), 0).answered);
+
+        // The AJ139 form 55 30 A5 chk 2E, chk = low byte of sum(bytes 4..63).
+        assert(BuildYongjiaxinAj139Request(body, sizeof(body)) == 64);
+        assert(body[0] == 0x55 && body[1] == 0x30 && body[2] == 0xA5 && body[3] == 0x2E && body[4] == 0x2E);
+        assert(!DecodeYongjiaxin(body, sizeof(body), 0).answered);
+
+        // The AA 30 reply (Dragonfly 3 Pro receiver, AJ139, MCHOSE G3): level +8, USB power +9.
+        std::vector<std::uint8_t> aa(64, 0);
+        aa[0] = 0xAA;
+        aa[1] = 0x30;
+        aa[8] = 57;
+        aa[9] = 0x01;
+        Reading a = DecodeYongjiaxin(aa.data(), aa.size(), 0);
+        assert(a.answered && a.percent == 57 && a.charging);
+        aa[8] = 0;  // receiver without its mouse
+        assert(!DecodeYongjiaxin(aa.data(), aa.size(), 0).answered);
+        aa[1] = 0xFA;  // unrelated AA FA report
+        aa[8] = 57;
+        assert(!DecodeYongjiaxin(aa.data(), aa.size(), 0).answered);
     }
 
     // ---- Tjx (N87): 30 02 00 len ... -----------------------------------------------------
@@ -170,6 +194,12 @@ int main() {
         unsigned sum = 19;
         for (int i = 0; i < 18; i++) sum += body[i];
         assert(body[18] == (std::uint8_t)(sum & 0xFF));
+
+        // Our own request read back carries 0 at the level's place: not a 0% reply.
+        std::vector<std::uint8_t> echo(20, 0);
+        echo[0] = 0x13;
+        for (int i = 0; i < 19; i++) echo[i + 1] = body[i];
+        assert(!DecodeBeiyingOutput(echo.data(), echo.size(), 19).answered);
     }
 
     // ---- Rongyuan (Neon75): feature report, echoed command or bare level ------------------
@@ -203,6 +233,44 @@ int main() {
         assert(Find(0x258A, 0x024E)->channel == Channel::Feature);  // V98Pro V3 wired
         assert(Find(0x258A, 0x024F)->channel == Channel::Output);   // V98Pro V3 dongle
         assert(Find(0x1CA6, 0x0104) == nullptr);                    // Neon75: SDK family, not mapped
+
+        // Ids ferloom/Wireless-Device-Battery-Monitor reads (vgn_hub.rs, compx.rs, vgn_beiying.rs):
+        // same family, collection, report id and receiver flag here.
+        struct Want {
+            std::uint16_t vid, pid;
+            Family family;
+            std::uint16_t page;
+            int usage;
+            std::uint8_t id;
+        };
+        const Want want[] = {
+            { 0x372E, 0x10AD, Family::King, 0xFF10, 16, 32 },
+            { 0x9981, 0x7002, Family::King, 0xFF10, 16, 32 },
+            { 0x391D, 0x1A01, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A03, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A09, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A0A, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A14, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A16, Family::Yongjiaxin, 0xFF01, 16, 0 },
+            { 0x391D, 0x1A18, Family::LdMs, 0xFFA0, 2, 160 },
+            { 0x391D, 0x1A29, Family::LdMs, 0xFFA0, 2, 160 },
+            { 0x391D, 0x1A2A, Family::LdMs, 0xFFA0, 2, 160 },
+            { 0x391D, 0x1A05, Family::Da, 0xFF02, 2, 8 },
+            { 0x391D, 0x1A2F, Family::Da, 0xFF02, 2, 8 },
+            { 0x391D, 0x1A30, Family::Da, 0xFF02, 2, 8 },
+            { 0x391D, 0x1A31, Family::Da, 0xFF02, 2, 8 },
+            { 0x391D, 0x1A32, Family::Da, 0xFF02, 2, 8 },
+            { 0x258A, 0x024F, Family::Beiying, 0xFF02, 2, 19 },
+            { 0x258A, 0x027F, Family::Beiying, 0xFF02, 2, 19 },
+            { 0x258A, 0x027B, Family::Beiying, 0xFF02, 2, 19 },
+            { 0x391D, 0x2A01, Family::Beiying, 0xFF02, 2, 19 },
+            { 0x391D, 0x2A02, Family::Beiying, 0xFF02, 2, 19 },
+        };
+        for (const Want& w : want) {
+            const DeviceEntry* e = Find(w.vid, w.pid);
+            assert(e && e->family == w.family && e->usagePage == w.page && e->usage == w.usage);
+            assert(e->reportId == w.id && e->receiver && e->channel == Channel::Output);
+        }
     }
 
     std::puts("VGN protocol tests passed (frames, offsets, checksums, device table).");

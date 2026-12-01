@@ -223,6 +223,36 @@ int main() {
         CHECK(ctx.out.empty() && opens == 0);
     }
 
+    current = "Genesis Zircon (331A) on any interface";
+    {
+        const struct { USHORT pid; int iface; const wchar_t* key; const wchar_t* name; } zircons[] = {
+            { 0x502D, 1, L"zircon:502D", L"Genesis Zircon 660" },
+            { 0x502E, 0, L"zircon:502E", L"Genesis Zircon 660 Pro" },
+            { 0x503C, 2, L"zircon:503C", L"Genesis Zircon 500 G2" },
+        };
+        for (auto& z : zircons) {
+            auto ctx = Context();
+            ctx.colls.back().vid = 0x331A;
+            ctx.colls.back().pid = z.pid;
+            ctx.colls.back().iface = z.iface;
+            replies = { Report({ 0x05, 0x28, 0xFA, 0x48, 0x08, 0x04, 0x00 }) };  // Zircon 660 capture: 4257 mV
+            PollNiceboy(ctx);
+            CHECK(ctx.out.size() == 1 && ctx.IsClaimed(0x331A, z.pid) && opens == 1);
+            CHECK((lastWrite == std::vector<BYTE>{ 0x05, 0x24, 0xFA, 0x48 }));
+            if (ctx.out.size() == 1) {
+                const auto& s = ctx.out[0];
+                CHECK(s.percent == 100 && s.millivolts == 4257 && !s.charging && s.connected);
+                CHECK(s.key == z.key && s.name == z.name && s.via == L"2.4 GHz receiver");
+            }
+        }
+        auto ctx = Context();  // another 331A product is not touched
+        ctx.colls.back().vid = 0x331A;
+        ctx.colls.back().pid = 0x502F;
+        replies = { kCaptured };
+        PollNiceboy(ctx);
+        CHECK(ctx.out.empty() && opens == 0);
+    }
+
     current = "transport failures";
     {
         auto ctx = Context();

@@ -230,5 +230,19 @@ int main() {
     PollNinjutso(ctx);
     CHECK(opens == 0);
 
+    // Sora V3 (093A:EB02 receiver, 093A:E010 cable): no online command, level 1..100
+    ctx = PollTenRun({ TenReply(0x12, 55), TenReply(0x11, 0) }, TenColl(0xEB02));
+    CHECK(ctx.out.size() == 1 && ctx.IsClaimed(0x093A, 0xEB02));
+    CHECK(ctx.out[0].percent == 55 && !ctx.out[0].charging && ctx.out[0].connected);
+    CHECK(ctx.out[0].via == L"2.4 GHz receiver" && ctx.out[0].key == L"ninjutso-sorav3:EB02");
+    CHECK(writes.size() == 2 && writes[0][1] == 0x12 && writes[1][1] == 0x11);
+    ctx = PollTenRun({ TenReply(0x12, 100), TenReply(0x11, 1) }, TenColl(0xE010));
+    CHECK(ctx.out.size() == 1 && ctx.out[0].percent == 100 && ctx.out[0].charging);
+    CHECK(ctx.out[0].via == L"USB cable" && ctx.out[0].key == L"ninjutso-sorav3:E010");
+    for (BYTE bad : { 0, 101 }) {
+        ctx = PollTenRun({ TenReply(0x12, bad), TenReply(0x11, 0) }, TenColl(0xEB02));
+        CHECK(ctx.out.empty() && ctx.claimed.empty() && writes.size() == 1);
+    }
+
     puts("Ninjutso driver tests passed");
 }

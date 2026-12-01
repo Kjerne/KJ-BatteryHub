@@ -36,7 +36,7 @@ bool KysonaQuery(HidDev&, BYTE command, std::vector<BYTE>& reply) {
     reply[9] = 0xA0;  // 4000 mV
     return true;
 }
-bool RaigorQueryBattery(HidDev&, int& percent) {
+bool RaigorQueryBattery(HidDev&, int& percent, bool&) {
     raigorQueries++;
     if (!deviceAnswers) return false;
     percent = 55;

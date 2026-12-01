@@ -39,6 +39,11 @@ constexpr USHORT kDectBases[] = {
 
 bool IsDectBase(USHORT pid) { return std::binary_search(std::begin(kDectBases), std::end(kDectBases), pid); }
 
+// Jabra Link 390 dongles (2E50 USB-A UC, 2E51 USB-A MS, 2E56 USB-C UC, 2E57 USB-C MS), as listed by
+// ferloom/Wireless-Device-Battery-Monitor (src/drivers/jabra.rs, from HeadsetControl's jabra_link_390.hpp):
+// asked at 04 first whatever their USB product string says.
+bool IsLink390(USHORT pid) { return pid == 0x2E50 || pid == 0x2E51 || pid == 0x2E56 || pid == 0x2E57; }
+
 enum class Reply { Ok, Nak, None };
 
 // On Ok `payload` holds the reply payload, on Nak the one-byte reason.
@@ -103,7 +108,7 @@ void PollJabra(PollContext& ctx) {
             if (!d.Open(*c)) continue;
             auto known = addresses.find(pid);
             const bool dongle = known != addresses.end() ? known->second == kDongleHeadset
-                                                         : HidProduct(*c).find(L"Link") != std::wstring::npos;
+                                                         : IsLink390(pid) || HidProduct(*c).find(L"Link") != std::wstring::npos;
             std::vector<BYTE> order;
             if (known != addresses.end()) order = { known->second };
             else if (dongle) order = { kDongleHeadset, kUsbHeadset };

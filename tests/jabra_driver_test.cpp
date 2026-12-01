@@ -161,6 +161,15 @@ int main() {
         if (ctx.out.size() == 1) CHECK(!ctx.out[0].connected && ctx.out[0].name == L"Jabra Evolve2 65 Flex");
     }
 
+    current = "Link 390 USB-C ids without Link in their product string: still asked at 04 only";
+    for (USHORT pid : { 0x2E50, 0x2E56, 0x2E57 }) {
+        peers = { { 0x04, { { 0x01, 33 }, 0xF5, "Jabra Evolve2 75" } }, { 0x08, { {}, 0 } } };
+        auto ctx = Context({ Coll(pid, 0x05, L"link390") }, L"USB Audio");
+        PollJabra(ctx);
+        CHECK(ctx.out.size() == 1 && AddressesAsked() == (1 << 4) && ctx.IsClaimed(0x0B0E, pid));
+        if (ctx.out.size() == 1) CHECK(ctx.out[0].percent == 33 && ctx.out[0].charging && ctx.out[0].via == L"Jabra Link dongle");
+    }
+
     current = "unlisted dongle without Link in its name: 08 silent, falls back to 04";
     {
         peers = { { 0x04, { { 0x00, 40 }, 0xF5, "Jabra Evolve2 85" } }, { 0x08, { {}, 0 } } };

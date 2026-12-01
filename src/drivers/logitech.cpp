@@ -13,12 +13,22 @@
 #include "drivers.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cwctype>
 #include <optional>
 
 namespace {
 
-constexpr BYTE kSwId = 0x0D;  // our software id; replies to other apps (G HUB, Options+) carry theirs
+// Our software ids, taken in turn; replies to other apps (G HUB, Options+) carry theirs. A reply that
+// arrives after its request timed out (a mouse falling asleep) must not pass for the reply to the next
+// request: the root feature's replies don't say which feature they are about, so with one fixed id a late
+// one gave another feature's index and its data was shown as the level (jumps on a PRO X3 SUPERSTRIKE).
+// From ferloom/Wireless-Device-Battery-Monitor v2.2 (GPL-3.0).
+BYTE NextSwId() {
+    static const BYTE kIds[] = { 0x0D, 0x0E, 0x0C, 0x09 };
+    static std::atomic<unsigned> turn{ 0 };  // quick reads can run beside a full poll
+    return kIds[turn.fetch_add(1, std::memory_order_relaxed) % (sizeof(kIds) / sizeof(kIds[0]))];
+}
 
 // LIGHTSPEED dongles that speak only HID++ 2.0 and relay a single paired device: the dongle itself
 // answers the ping on index 0xFF (it has no battery feature) and the mouse is on index 1.
@@ -74,7 +84,7 @@ public:
     // HID++ 2.0 call: feature index + function number.
     int Call(BYTE idx, BYTE feature, BYTE fn, std::initializer_list<BYTE> params, std::vector<BYTE>& p) {
         BYTE err = 0;
-        return Request(idx, feature, (BYTE)((fn << 4) | kSwId), params, p, err) == 1 ? 1 : 0;
+        return Request(idx, feature, (BYTE)((fn << 4) | NextSwId()), params, p, err) == 1 ? 1 : 0;
     }
 
     BYTE FeatureIndex(BYTE idx, USHORT featureId) {
@@ -278,7 +288,7 @@ bool PollLogitechDevice(PollContext& ctx, USHORT pid, const std::vector<const Hi
     if (passthrough)
         indices = { 1 };
     else if (bluetooth ||
-             (!isReceiver && h.Request(0xFF, 0x00, 0x10 | kSwId, { 0, 0, 0x5A }, p, err, false, 400) == 1 && p.size() >= 3 && p[0] >= 2))
+             (!isReceiver && h.Request(0xFF, 0x00, (BYTE)(0x10 | NextSwId()), { 0, 0, 0x5A }, p, err, false, 400) == 1 && p.size() >= 3 && p[0] >= 2))
         indices = { 0xFF };
     else
         indices = { 1, 2, 3, 4, 5, 6 };
@@ -296,7 +306,7 @@ bool PollLogitechDevice(PollContext& ctx, USHORT pid, const std::vector<const Hi
         // latency on the initial ping when idle, whereas empty or offline receiver slots immediately
         // return a 0x8F error from the receiver in ~20 ms.
         int pingTimeoutMs = (idx == 0xFF) ? 400 : 1000;
-        int r = h.Request(idx, 0x00, 0x10 | kSwId, { 0, 0, 0x5A }, p, err, false, pingTimeoutMs);
+        int r = h.Request(idx, 0x00, (BYTE)(0x10 | NextSwId()), { 0, 0, 0x5A }, p, err, false, pingTimeoutMs);
         bool found = false;
         if (r == 1 && p.size() >= 3 && p[0] >= 2) {
             ReadNameAndType20(h, idx, s);

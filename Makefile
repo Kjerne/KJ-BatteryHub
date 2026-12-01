@@ -122,6 +122,14 @@ test: test-update-core test-update-win test-update-signature
 	./build/dareu_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/raigor_driver_test.cpp src/drivers/raigor.cpp -o build/raigor_driver_test.exe
 	./build/raigor_driver_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/xbox_headset_protocol_test.cpp -o build/xbox_headset_protocol_test.exe
+	./build/xbox_headset_protocol_test.exe
+	$(CXX) $(CXXFLAGS) tests/aula_x5_driver_test.cpp src/drivers/aula_x5.cpp -o build/aula_x5_driver_test.exe
+	./build/aula_x5_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/vgn_protocol_test.cpp src/drivers/vgn_protocol.cpp -o build/vgn_protocol_test.exe
+	./build/vgn_protocol_test.exe
+	$(CXX) $(CXXFLAGS) tests/vgn_client_test.cpp src/drivers/vgn_client.cpp src/drivers/vgn_protocol.cpp -o build/vgn_client_test.exe
+	./build/vgn_client_test.exe
 	$(CXX) $(CXXFLAGS) tests/cherry_driver_test.cpp src/drivers/cherry.cpp -o build/cherry_driver_test.exe
 	./build/cherry_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/cherry_xtrfy_driver_test.cpp src/drivers/cherry.cpp -o build/cherry_xtrfy_driver_test.exe

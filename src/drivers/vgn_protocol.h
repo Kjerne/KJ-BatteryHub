@@ -65,6 +65,8 @@ size_t BuildKingRequest(uint8_t* out, size_t cap, uint8_t cmd);
 size_t BuildKc2Request(uint8_t* out, size_t cap, uint8_t cmd);
 size_t BuildLdMsRequest(uint8_t* out, size_t cap, uint8_t cmd, uint8_t sub);
 size_t BuildYongjiaxinRequest(uint8_t* out, size_t cap, uint8_t cmd);
+// The AJAZZ AJ139 form of the same battery read (55 30 A5 chk 2E), answered by 391D:1A03.
+size_t BuildYongjiaxinAj139Request(uint8_t* out, size_t cap);
 size_t BuildTjxRequest(uint8_t* out, size_t cap, uint8_t cmd);
 size_t BuildWeishengRequest(uint8_t* out, size_t cap, uint8_t cmd);
 size_t BuildBeiyingFeatureRequest(uint8_t* out, size_t cap, uint8_t cmd);

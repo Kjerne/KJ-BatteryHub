@@ -13,6 +13,11 @@ bool mouseAnswers = true;
 UINT mouseId = 1755;  // AJ159 APEX, as read from a real mouse on the 3151:5007 dock
 bool routedToMouse = false, infoPending = false, answerReady = false, fetchArmed = false;
 int routes = 0, infoQueries = 0, opens = 0;
+// Simulated keyboard on its USB cable (command 82).
+bool chargingAsked = false;
+BYTE cableCharging = 0;
+int chargingQueries = 0;
+std::wstring productName = L"AJAZZ 2.4G 8K";
 
 void Reset() {
     kbPercent = 0;
@@ -23,6 +28,10 @@ void Reset() {
     mouseId = 1755;
     routedToMouse = infoPending = answerReady = fetchArmed = false;
     routes = infoQueries = opens = 0;
+    chargingAsked = false;
+    cableCharging = 0;
+    chargingQueries = 0;
+    productName = L"AJAZZ 2.4G 8K";
 }
 
 HidColl Collection(USHORT vid = 0x3151, USHORT pid = 0x5007, const wchar_t* path = L"dock") {
@@ -71,6 +80,7 @@ bool HidDev::SetFeature(const std::vector<BYTE>& d) {
     case 0xF7:  // status poll
         assert(AllZeroFrom(d, 2));
         fetchArmed = false;
+        chargingAsked = false;
         return true;
     case 0xF6:  // route to the mouse slot; never while a keyboard is paired and online
         assert(d[2] == 0x05 && AllZeroFrom(d, 3));
@@ -86,6 +96,12 @@ bool HidDev::SetFeature(const std::vector<BYTE>& d) {
         infoPending = mouseAnswers;
         answerReady = false;
         return true;
+    case 0x82:  // charging state over the cable, with the CAROTMAS driver's checksum
+        for (int i = 2; i < 8; i++) assert(d[i] == 0);
+        assert(d[8] == 0x7D && AllZeroFrom(d, 9));
+        chargingAsked = true;
+        ++chargingQueries;
+        return true;
     case 0xFC:  // fetch the answer
         assert(AllZeroFrom(d, 2));
         fetchArmed = answerReady;
@@ -98,6 +114,14 @@ bool HidDev::SetFeature(const std::vector<BYTE>& d) {
 bool HidDev::GetFeature(BYTE id, std::vector<BYTE>& out) {
     assert(id == 0);
     out.assign(65, 0);
+    if (chargingAsked) {  // recorded on a full Mars68 PRO: 00 82 64 00 1E ...
+        out[1] = 0x82;
+        out[2] = 0x64;
+        out[3] = cableCharging;
+        out[4] = 0x1E;
+        chargingAsked = false;
+        return true;
+    }
     if (fetchArmed) {
         out[1] = 0x8F;
         out[2] = mouseId & 0xFF;
@@ -121,7 +145,7 @@ bool HidDev::GetFeature(BYTE id, std::vector<BYTE>& out) {
     return true;
 }
 
-std::wstring HidProduct(const HidColl&) { return L"AJAZZ 2.4G 8K"; }
+std::wstring HidProduct(const HidColl&) { return productName; }
 std::wstring Hex4(USHORT v) {
     wchar_t b[8];
     swprintf(b, 8, L"%04X", v);
@@ -135,7 +159,7 @@ int main() {
     assert(ctx.out.size() == 1);
     assert(ctx.out[0].name == L"AJAZZ AJ159 APEX" && ctx.out[0].percent == 100 && ctx.out[0].kind == DeviceKind::Mouse);
     assert(ctx.out[0].key == L"rongyuan:3151:5007:ms" && ctx.IsClaimed(0x3151, 0x5007));
-    assert(routes == 1 && infoQueries == 1);
+    assert(routes == 1 && infoQueries == 1 && chargingQueries == 0);  // receivers are never sent 82
 
     // The id is read once per connection.
     msPercent = 64;
@@ -211,6 +235,33 @@ int main() {
     ctx.colls = { wrongIface, wrongUsage };
     PollRongyuan(ctx);
     assert(ctx.out.empty() && opens == 0);
+
+    // CAROTMAS Mars68 PRO on its cable (3151:5030, ported from ferloom/Wireless-Device-Battery-Monitor):
+    // command 82 only, no level, charged when not charging.
+    Reset();
+    productName = L"";
+    HidColl cable = Collection(0x3151, 0x5030, L"mars68");
+    cable.iface = 1;  // any interface with the FFFF:0002 feature collection
+    ctx = Poll(cable);
+    assert(ctx.out.size() == 1 && ctx.IsClaimed(0x3151, 0x5030) && chargingQueries == 1 && routes == 0);
+    assert(ctx.out[0].name == L"CAROTMAS Mars68 PRO" && ctx.out[0].key == L"rongyuan:3151:5030:cable");
+    assert(ctx.out[0].kind == DeviceKind::Keyboard && ctx.out[0].via == L"USB cable");
+    assert(ctx.out[0].percent == -1 && !ctx.out[0].charging && ctx.out[0].full && ctx.out[0].vid == 0x3151);
+    // The id is shared with other keyboards: their own product name is kept.
+    Reset();
+    productName = L"HE75 V2 TMR ";
+    cableCharging = 1;
+    ctx = Poll(cable);
+    assert(ctx.out.size() == 1 && ctx.out[0].name == L"HE75 V2 TMR" && ctx.out[0].charging && !ctx.out[0].full);
+    // Neither a cable nor a receiver (3151:3020): not opened.
+    Reset();
+    ctx = Poll(Collection(0x3151, 0x3020, L"other"));
+    assert(ctx.out.empty() && opens == 0);
+    // 3151:5031 (EWEADN GS01 receiver) stays on the receiver protocol.
+    Reset();
+    ctx = Poll(Collection(0x3151, 0x5031, L"gs01"));
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"rongyuan:3151:5031:ms" && chargingQueries == 0);
+    Unplug();
 
     puts("Rongyuan driver tests passed");
 }

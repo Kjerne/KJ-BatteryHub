@@ -1,5 +1,11 @@
 // Valve Steam Controller battery input reports. Layout reference: Linux hid-steam.
+// A controller that is on streams reports, so a wireless slot that went quiet is switched off: it is
+// listed as disconnected (connected = false), and "Show disconnected devices" decides whether it stays,
+// instead of keeping its last level dimmed (ferloom/Wireless-Device-Battery-Monitor v2.2, GPL-3.0).
 #include "drivers.h"
+
+#include <map>
+#include <mutex>
 
 namespace {
 
@@ -52,13 +58,28 @@ void PollSteamController(PollContext& ctx) {
 
         HidDev dev;
         if (!dev.Open(c)) continue;
-        DeviceStatus status;
-        const bool legacy = c.pid == 0x1142;
-        if (!ReadSteamBattery(dev, legacy, puck, status)) continue;
-
         UINT hash = 2166136261u;
         for (wchar_t ch : c.path) { hash ^= ch; hash *= 16777619u; }
-        status.key = L"steam:" + Hex4(c.pid) + L":" + std::to_wstring(hash);
+        const std::wstring key = L"steam:" + Hex4(c.pid) + L":" + std::to_wstring(hash);
+        // Wireless slots that answered before: the last level, kept for the disconnected entry.
+        static std::mutex lastMutex;
+        static std::map<std::wstring, int> lastLevel;
+        const bool wireless = c.pid == 0x1142 || c.pid == 0x1304 || c.pid == 0x1305;
+
+        DeviceStatus status;
+        const bool legacy = c.pid == 0x1142;
+        if (!ReadSteamBattery(dev, legacy, puck, status)) {
+            if (!wireless) continue;
+            std::lock_guard<std::mutex> lock(lastMutex);
+            auto it = lastLevel.find(key);
+            if (it == lastLevel.end()) continue;  // an empty slot that never had a controller
+            status.percent = it->second;
+            status.connected = false;
+        } else if (wireless) {
+            std::lock_guard<std::mutex> lock(lastMutex);
+            lastLevel[key] = status.percent;
+        }
+        status.key = key;
         status.name = HidProduct(c);
         if (legacy || puck || c.pid == 0x1305 || status.name.empty())
             status.name = L"Steam Controller";

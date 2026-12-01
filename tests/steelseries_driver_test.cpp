@@ -40,7 +40,8 @@ bool HidDev::Open(const HidColl& c) {
 void HidDev::Close() {}
 void HidDev::Flush() {}
 bool HidDev::Write(const std::vector<BYTE>& request, int timeoutMs) {
-    assert((request == std::vector<BYTE>{ 0x06, 0xB0 }));
+    // Nova Pro base stations: 06 B0; the Nova family (FFC0 on its own ids): 00 B0.
+    assert((request == std::vector<BYTE>{ 0x06, 0xB0 }) || (request == std::vector<BYTE>{ 0x00, 0xB0 }));
     assert(timeoutMs > 0 && timeoutMs <= 500);
     ++writes;
     // The 225D base station rejects this report ID on its FF00 collection.
@@ -130,5 +131,17 @@ int main() {
         PollSteelSeries(ctx);
         assert(ctx.out.empty() && ctx.claimed.empty() && opens == 0 && writes == 0);
     }
+    // 1038:22AB (Nova 7 family, listed by ferloom/Wireless-Device-Battery-Monitor): 00 B0, level in %.
+    ctx = Context(0x22AB);
+    reply = { 0xB0, 0x00, 77, 0x01, 0x00, 0x00, 0x00, 0x00 };
+    PollSteelSeries(ctx);
+    assert(ctx.out.size() == 1 && ctx.IsClaimed(0x1038, 0x22AB));
+    assert(ctx.out[0].name == L"SteelSeries Arctis Nova 7" && ctx.out[0].key == L"steelseries:22AB");
+    assert(ctx.out[0].percent == 77 && ctx.out[0].charging && ctx.out[0].connected);
+    ctx = Context(0x22AB);
+    reply = { 0xB0, 0x00, 77, 0x00, 0x00, 0x00, 0x00, 0x00 };  // headset off
+    PollSteelSeries(ctx);
+    assert(ctx.out.size() == 1 && !ctx.out[0].connected && ctx.out[0].percent == -1);
+
     puts("SteelSeries driver tests passed (Nova Pro PIDs, collections, battery, charging, offline, failures, filtering)");
 }

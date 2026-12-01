@@ -1,6 +1,6 @@
 // AULA F75 / F87 Pro / F99, MCHOSE (K99 V2, G75 Pro, X75 ...) and Redragon Horus Pro (K618RGB-PRO)
 // wireless keyboards on the "BY" 2.4 GHz receivers: 3554:FA09 (Compx, shared by these brands) and MCHOSE's
-// own 41E4:2001.
+// own 41E4:2001 / 41E4:2004.
 // MCHOSE K87 / K99 receivers also come as 05AC:024F (Apple's vendor id), the id the SONiX dongles in
 // sonix.cpp use. M HUB lists 1452/591 among its devices; the MCHOSE ones are told apart by layout:
 // the BY collection on interface 1 (FF02:0002, 20-byte input and output reports) next to an
@@ -79,7 +79,9 @@ namespace {
 struct Receiver {
     USHORT vid, pid;
 };
-const Receiver kReceivers[] = { { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x05AC, 0x024F } };
+// 41E4:2004 is the receiver of the MCHOSE G98 V2 / G98 Pro: the same 13 4A request, as listed by
+// ferloom/Wireless-Device-Battery-Monitor (src/drivers/aula.rs, its issue #933); not tried on hardware here.
+const Receiver kReceivers[] = { { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x41E4, 0x2004 }, { 0x05AC, 0x024F } };
 
 // 05AC:024F is shared with the SONiX dongles (sonix.cpp), so only the MCHOSE layout is accepted there.
 bool IsAppleId(USHORT vid, USHORT pid) { return vid == 0x05AC && pid == 0x024F; }

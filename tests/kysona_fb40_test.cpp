@@ -184,5 +184,26 @@ int main() {
     online = 1;
     charging = 0;
 
+    // HATOR (379A): only the listed Quasar 3 / Pulsar 3 receivers are probed, each with its model name.
+    auto hator = [](USHORT pid) {
+        HidColl c = Mouse(pid);
+        c.vid = 0x379A;
+        c.product = L"2.4G Wireless Receiver";
+        return c;
+    };
+    const struct { USHORT pid; const wchar_t* name; } hators[] = {
+        { 0x3328, L"HATOR Quasar 3 PRO" },   { 0x0CEC, L"HATOR Quasar 3 Ultra" }, { 0x3319, L"HATOR Quasar 3 Ultima" },
+        { 0x3901, L"HATOR Pulsar 3 Ultra" }, { 0x3904, L"HATOR Pulsar 3 PRO" },   { 0x0CF0, L"HATOR Quasar 3WL" },
+    };
+    level = 58;
+    for (auto& h : hators) {
+        ctx = Poll({hator(h.pid)});
+        live = connected(ctx);  // the previous poll's receiver is reported off by HideSilentKysona
+        assert(live.size() == 1 && live[0].name == h.name && live[0].percent == 58);
+        assert(live[0].via == L"2.4 GHz receiver" && live[0].key == L"kysona:379A:" + Hex4(h.pid));
+    }
+    ctx = Poll({hator(0x1804)});  // a Rongyuan receiver on the same vendor id
+    assert(connected(ctx).empty() && opens == 0);
+
     std::puts("Kysona IO FB40 receiver regression tests passed");
 }

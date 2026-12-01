@@ -39,7 +39,15 @@ bool HidDev::Open(const HidColl& c) {
 }
 bool HidDev::OpenFeatureOnly(const HidColl& c) { return Open(c); }
 void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
-bool HidDev::Write(const std::vector<BYTE>&, int) { return true; }
+// Every output report written, and a reply queued only once a 55 30 A5 (AJ139 form) frame is sent.
+std::vector<std::vector<BYTE>> writes;
+std::vector<BYTE> replyToAj139;
+bool HidDev::Write(const std::vector<BYTE>& w, int) {
+    writes.push_back(w);
+    if (!replyToAj139.empty() && w.size() > 3 && w[0] == 0 && w[1] == 0x55 && w[2] == 0x30 && w[3] == 0xA5)
+        reports[c_.path].push_back(replyToAj139);
+    return true;
+}
 void HidDev::Flush() {}
 bool HidDev::SetFeature(const std::vector<BYTE>&) { return true; }
 bool HidDev::GetFeature(BYTE, std::vector<BYTE>& out) {
@@ -95,11 +103,13 @@ int main() {
         assert(ctx.out.empty() && ctx.claimed.empty());
     }
 
-    // ---- S99 dongle: the right collection is used even when the keyboard one comes first -----
+    // ---- S87 dongle: the right collection is used even when the keyboard one comes first -----
+    // (The S99's 320F:5088 belongs to atk_keyboard.cpp and is not in vgn_table.inc; the S87
+    // dongle speaks the same weisheng read.)
     {
         PollContext ctx;
-        ctx.colls = { Collection(0x320F, 0x5088, L"kbd-collection", 0x0001, 6, 64, false),
-                      Collection(0x320F, 0x5088, L"vendor", 0xFF1C, 146, 64, false) };
+        ctx.colls = { Collection(0x373B, 0x1029, L"kbd-collection", 0x0001, 6, 64, false),
+                      Collection(0x373B, 0x1029, L"vendor", 0xFF1C, 146, 64, false) };
         std::vector<BYTE> reply(64, 0);
         reply[0] = 0x04;  // report id
         reply[3] = 0x1A;  // GetBatterLevel echoes at +2
@@ -112,10 +122,10 @@ int main() {
         assert(ctx.out[0].kind == DeviceKind::Keyboard);
     }
 
-    // ---- A sleeping S99 answers 0xFF: not reported, not claimed -----------------------------
+    // ---- A sleeping S87 answers 0xFF: not reported, not claimed -----------------------------
     {
         PollContext ctx;
-        ctx.colls = { Collection(0x320F, 0x5088, L"asleep", 0xFF1C, 146, 64, false) };
+        ctx.colls = { Collection(0x373B, 0x1029, L"asleep", 0xFF1C, 146, 64, false) };
         std::vector<BYTE> asleep = { 0x04, 0x00, 0x00, 0xFF, 0x06, 0x00, 0x00, 0x00, 0x00 };
         asleep.resize(64, 0);
         reports = { { L"asleep", { asleep } } };
@@ -150,6 +160,68 @@ int main() {
         PollVgnClient(ctx);
         assert(ctx.out.size() == 1 && ctx.out[0].percent == 39);
         assert(ctx.out[0].via == L"USB");
+    }
+
+    // ---- Dragonfly 3 Pro receiver (391D:1A03): silent to 55 30, answers the AJ139 frame -------
+    {
+        PollContext ctx;
+        ctx.colls = { Collection(0x391D, 0x1A03, L"df3pro", 0xFF01, 16, 65, false) };
+        reports.clear();
+        writes.clear();
+        replyToAj139.assign(64, 0);
+        replyToAj139[0] = 0xAA;  // report id 0 already dropped by HidDev
+        replyToAj139[1] = 0x30;
+        replyToAj139[8] = 63;
+        PollVgnClient(ctx);
+        replyToAj139.clear();
+        assert(ctx.out.size() == 1 && ctx.out[0].percent == 63 && !ctx.out[0].charging);
+        assert(ctx.out[0].via == L"2.4 GHz receiver" && ctx.out[0].kind == DeviceKind::Mouse);
+        assert(ctx.IsClaimed(0x391D, 0x1A03));
+        // First the client's own 55 30 00 frame, then the AJ139 form 55 30 A5 2E 2E.
+        assert(writes.size() == 2);
+        assert(writes[0][1] == 0x55 && writes[0][2] == 0x30 && writes[0][3] == 0x00);
+        assert(writes[1][3] == 0xA5 && writes[1][4] == 0x2E && writes[1][5] == 0x2E);
+    }
+
+    // ---- Same receiver with the mouse off: AA 30 with level 0 is not 0% ---------------------
+    {
+        PollContext ctx;
+        ctx.colls = { Collection(0x391D, 0x1A03, L"df3off", 0xFF01, 16, 65, false) };
+        reports.clear();
+        replyToAj139.assign(64, 0);
+        replyToAj139[0] = 0xAA;
+        replyToAj139[1] = 0x30;
+        PollVgnClient(ctx);
+        replyToAj139.clear();
+        assert(ctx.out.empty() && ctx.claimed.empty());
+    }
+
+    // ---- King (372E:10AD), LdMs (391D:1A2A) and Beiying dongle (391D:2A01) ------------------
+    {
+        PollContext ctx;
+        ctx.colls = { Collection(0x372E, 0x10AD, L"king", 0xFF10, 16, 32, false),
+                      Collection(0x391D, 0x1A2A, L"falcon", 0xFFA0, 2, 32, false),
+                      Collection(0x391D, 0x2A01, L"n75", 0xFF02, 2, 20, false) };
+        std::vector<BYTE> king(32, 0);
+        king[0] = 0x20;   // report id 32
+        king[8] = 0x08;   // GetUserMouseConfig, 7 bytes into the payload
+        king[16] = 0x02;  // bit 1 set: not on the cable
+        king[17] = 71;
+        std::vector<BYTE> ldms(32, 0);
+        ldms[0] = 0xA0;   // report id 160
+        ldms[1] = 0x02;
+        ldms[2] = 0x25;
+        ldms[3] = 48;
+        std::vector<BYTE> n75(20, 0);
+        n75[0] = 0x13;    // report id 19
+        n75[1] = 0x4A;
+        n75[5] = 84;
+        reports = { { L"king", { king } }, { L"falcon", { ldms } }, { L"n75", { n75 } } };
+        PollVgnClient(ctx);
+        assert(ctx.out.size() == 3);
+        assert(ctx.out[0].percent == 71 && !ctx.out[0].charging);
+        assert(ctx.out[1].percent == 48);
+        assert(ctx.out[2].percent == 84 && ctx.out[2].kind == DeviceKind::Keyboard);
     }
 
     // ---- Unlisted product id of a known vendor: ignored --------------------------------

@@ -4,6 +4,24 @@ What changed in each KJ-BatteryHub release. The release workflow copies a versio
 release, so every version tag needs a section here, headed `## <version>`. Changes made in the original
 BatteryHub are listed in its own releases.
 
+## 1.3.5 (2026-12-01)
+
+- **Logitech:** a late answer from a mouse falling asleep can no longer be taken for the next answer and make
+  the level jump (requests take turns between four software ids).
+- **Fantech Raigor III:** no more false 64 %. That byte is the receiver's link flag, so the mouse now shows `?`
+  while linked and as disconnected while it is off.
+- **Steam Controller:** a controller switched off behind its wireless adapter now counts as disconnected
+  instead of keeping its last level dimmed.
+- **Xbox Wireless Headset** on the Xbox Wireless Adapter: read from Windows' GameInput, or from the headset's
+  own status messages when Windows gives nothing. Not tried on hardware here.
+- **New devices** (most not tried on hardware here): HATOR Pulsar 3 Ultra / PRO and Quasar 3WL, Ninjutso
+  Sora V3, Genesis Zircon 660 / 660 Pro / 500 G2, Areson 25A7:FA59 / FA3F, AULA Kunlun X5 mouse, MCHOSE G98
+  V2 / G98 Pro receiver (41E4:2004), CAROTMAS Mars68 PRO on its cable, Jabra Link 390 dongles, SteelSeries
+  1038:22AB.
+- **Fixes:** VGN Dragonfly 3 Pro (391D:1A03) receivers that answer in the AJ139 frame form are read. VGN
+  Beiying keyboards and AJAZZ mice no longer take our own request, read back, for a 0 % reply. The AJAZZ
+  "G300" is named Red Square Airox SE.
+
 ## 1.3.4 (2026-11-30)
 
 - **Device dashboard:** Settings > Devices > *Device dashboard...*, or *View in dashboard...* in a device's *...*

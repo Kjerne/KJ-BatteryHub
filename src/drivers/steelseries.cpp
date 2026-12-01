@@ -277,8 +277,8 @@ const Model kModels[] = {
     // 12E5: another Nova Pro Wireless base station id (listed with 12E0); untested.
     { { 0x12E0, 0x12E5, 0x225D }, Iface4, NovaProWireless },
     { { 0x220E, 0x2212, 0x2216, 0x2236, 0x2269, 0x226D, 0x2232, 0x2253, 0x230A, 0x2317, 0x2202, 0x22A1, 0x227E, 0x2206, 0x2258, 0x229E,
-        0x22AD, 0x223A, 0x22A9, 0x227A, 0x22A4, 0x22A5, 0x220A, 0x22A7 },
-      PageFFC0, NovaFamily },
+        0x22AD, 0x223A, 0x22A9, 0x227A, 0x22A4, 0x22A5, 0x220A, 0x22A7, 0x22AB },
+      PageFFC0, NovaFamily },  // 22AB: Nova 7 variant (level in %), listed by ferloom/Wireless-Device-Battery-Monitor; untested
     { AeroxPids(), Iface3, Aerox },
     { { 0x1830, 0x1872 }, Iface3, Rival },
     { { 0x172B, 0x1726 }, Iface0, Rival },  // Rival 650: cable, 2.4 GHz receiver

@@ -76,6 +76,7 @@ void PollAula(PollContext& ctx);      // AULA F75 / F87 Pro / F99 / HERO 68 Air 
 void PollEweadn(PollContext& ctx);    // EWEADN S7 / S9 mice (receiver 372E:1026/1033/103D/1055, cable 372E:1027/1029/105E/108D)
 void PollAulaMouse(PollContext& ctx); // AULA X9 Ultra on the shared AULA-8K receiver
 void PollAulaHeadset(PollContext& ctx); // AULA A7Pro over its 2.4 GHz receiver
+void PollAulaX5(PollContext& ctx);     // AULA Kunlun X5 mouse on its 38A6:28F9 receiver
 void PollDareu(PollContext& ctx);     // DAREU EM901X receiver / cable, A84 keyboard, A980 Pro, Sharkoon SGM50W (split feature/input collections)
 void PollPiao(PollContext& ctx);      // IPI PIAO mouse (372E:1014 receiver / wired siblings), beiying protocol
 void PollZenith(PollContext& ctx);    // Zenith Pro mouse (260D:1114 receiver, 1143 cable)
@@ -107,7 +108,7 @@ void PollPlantronics(PollContext& ctx);   // Poly / Plantronics headsets behind 
 void PollVaxee(PollContext& ctx);     // VAXEE 4K receiver / NP-01S V2 cable, read-only battery commands
 void PollWlmouse(PollContext& ctx);   // WLMouse Beast X family and Beast G (VID 36A7)
 void PollFinalmouse(PollContext& ctx);  // Finalmouse UltralightX / Starlight X dongles (VID 361D), read-only GETs
-void PollNinjutso(PollContext& ctx);  // Sora V2 (1915:AE1C 1K receiver, AE11 cable) and Ten / Ten Air (093A:EB01 / 093A:E020)
+void PollNinjutso(PollContext& ctx);  // Sora V2 (1915:AE1C 1K receiver, AE11 cable) Ten / Ten Air (093A:EB01 / 093A:E020) and Sora V3 (093A:EB02 / E010)
 void PollSprime(PollContext& ctx);    // Sprime PM1 (1915:AC1C / AD8C receivers, AC11-AC13 cable)
 void PollRawm(PollContext& ctx);      // RAWM mice (Leviathan V4, ES21, ...) and SADES Dagger (1915:23xx, RAWM HUB protocol)
 void PollRongyuan(PollContext& ctx);  // Rongyuan receivers (Attack Shark, Ajazz keyboards, ...)
@@ -135,7 +136,7 @@ void PollMchoseV9Pro(PollContext& ctx);  // MCHOSE V9 / V9 PRO / S9 PRO / G9 PRO
 void PollVgn(PollContext& ctx);        // VGN OMNISOUND (ZHOUTING) headset (372E:10BB, V HUB "ZHOU" protocol)
 void PollMchoseKeyboard(PollContext& ctx);  // MCHOSE keyboards on the 3837:3033 receiver (GLW protocol)
 void PollRapoo(PollContext& ctx);     // Rapoo VT gaming mice incl. VT1 Pro Max (passive battery reports)
-void PollAreson(PollContext& ctx);    // Areson 25A7 receivers (Redragon M913 / M915)
+void PollAreson(PollContext& ctx);    // Areson 25A7 receivers (Redragon M913 / M915, FA4A / FA59 / FA3F / FA99)
 void PollMchose(PollContext& ctx);    // MCHOSE mice (L7 / M7 / A7 / K7 families, VID 5253)
 void PollMchoseA5(PollContext& ctx);  // MCHOSE A5 Pro / A5 Pro Max, first generation (VID 2023)
 void PollMachenike(PollContext& ctx); // Machenike L7 Arctic / L7 Mix, receiver 248A:FF4C and cable FF4E
@@ -211,5 +212,6 @@ void PollGenericHid(PollContext &ctx);
 void SetAutoDetectEnabled(bool on);  // the menu option; off by default
 void PollAutoDetect(PollContext& ctx);  // unclaimed devices with the exact layout of a shared protocol family
 void PollBluetooth(PollContext &ctx);
+void PollXboxHeadset(PollContext &ctx);  // Xbox Wireless Headset (045E:0B17): GameInput, then XboxGIP status messages
 void PollXInput(PollContext &ctx);
 void PollMaono(PollContext &ctx);

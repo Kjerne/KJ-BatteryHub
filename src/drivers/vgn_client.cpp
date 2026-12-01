@@ -124,6 +124,19 @@ bool QueryOutput(HidDev& d, const DeviceEntry& e, Reading& out, int timeoutMs) {
     return ReadReading(d, e, out, timeoutMs);
 }
 
+// The Dragonfly 3 Pro receiver (391D:1A03) was seen answering the AJAZZ AJ139 form of the
+// yongjiaxin battery read (55 30 A5 chk 2E) on hardware, so a yongjiaxin mouse that ignores the
+// client's bare 55 30 gets that frame next. From ferloom/Wireless-Device-Battery-Monitor
+// (src/drivers/ajazz_aj139.rs, issue #272).
+bool QueryYongjiaxinAj139(HidDev& d, const DeviceEntry& e, Reading& out, int timeoutMs) {
+    uint8_t body[64] = {};
+    size_t len = Vgn::BuildYongjiaxinAj139Request(body, sizeof(body));
+    if (!len) return false;
+    d.Flush();
+    if (!d.Write(WithReportId(0, body, len))) return false;
+    return ReadReading(d, e, out, timeoutMs);
+}
+
 // Feature-report query: SetFeature carries the request, GetFeature returns the answer.
 bool QueryFeature(HidDev& d, const DeviceEntry& e, Reading& out, int timeoutMs) {
     uint8_t body[560] = {};
@@ -239,7 +252,9 @@ void PollVgnClient(PollContext& ctx) {
                     RongyuanFetch(d, r);
                     ok = r.answered;
                 }
-                if (!ok && e->family != Family::Rongyuan)
+                if (!ok && e->family == Family::Yongjiaxin)
+                    ok = QueryYongjiaxinAj139(d, *e, r, 900);
+                else if (!ok && e->family != Family::Rongyuan)
                     ok = feature ? QueryFeature(d, *e, r, 900) : QueryOutput(d, *e, r, 900);
             }
             if (!ok) continue;

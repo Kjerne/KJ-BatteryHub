@@ -11,6 +11,10 @@
 // Raigor III dongle 1EA7:0066 (chunk 94 = 35 09 40 38 -> 64%).
 // 32C2:0064 (Discord request, untested): another "2.4G Mouse" dongle with the same product id and the same
 // FFB5:0001 8/8 collection, so the same query is sent; only replies of the exact frame shape are accepted.
+// On a Raigor III the status byte is not a level (ferloom/Wireless-Device-Battery-Monitor #904, page dumps
+// from empty to full): it is 40 while the mouse is linked and 00 while it is off, which the verification
+// above read as "64 %". So 40 = linked, level unknown ("?"), 00 = off; other values are kept as a level.
+// Shortcut: a mouse on this dongle that does report levels shows "?" at exactly 64 %.
 #include "drivers.h"
 #include "family_readers.h"
 
@@ -23,7 +27,10 @@ bool IsDongle(USHORT vid, USHORT pid) {
     return (vid == kVid && (pid == 0x0066 || pid == 0x0064)) || (vid == 0x32C2 && pid == 0x0064);
 }
 
-bool QueryBattery(HidDev &d, int &pct)
+constexpr BYTE kLinked = 0x40;
+
+// pct: 0..100, or -1 when unknown; connected: false when the dongle reports the mouse off.
+bool QueryBattery(HidDev &d, int &pct, bool &connected)
 {
     d.Flush();
     if (!d.Write({ 0xB5, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 })) return false;
@@ -37,20 +44,20 @@ bool QueryBattery(HidDev &d, int &pct)
         if (n < 0) break;
         if (n != 8 || r.size() != 8) continue;
         if (r[0] != 0xB5) continue;
-        if (r[1] == 0x05 && r[2] == 0x94 && r[3] == 0x04) {  // status page chunk 0x94
-            if (r[6] <= 100) { pct = r[6]; return true; }
-        }
-        if (r[1] == 0x67 && r[7] <= 100) {  // wake / heartbeat announcement
-            pct = r[7];
-            return true;
-        }
+        int status = -1;
+        if (r[1] == 0x05 && r[2] == 0x94 && r[3] == 0x04 && r[6] <= 100) status = r[6];  // status page chunk 0x94
+        else if (r[1] == 0x67 && r[7] <= 100) status = r[7];                             // wake / heartbeat
+        if (status < 0) continue;
+        connected = status != 0;
+        pct = status == 0 || status == kLinked ? -1 : status;
+        return true;
     }
     return false;
 }
 
 }  // namespace
 
-bool RaigorQueryBattery(HidDev &device, int &percent) { return QueryBattery(device, percent); }
+bool RaigorQueryBattery(HidDev &device, int &percent, bool &connected) { return QueryBattery(device, percent, connected); }
 
 void PollRaigor(PollContext &ctx)
 {
@@ -62,7 +69,8 @@ void PollRaigor(PollContext &ctx)
             HidDev d;
             if (!d.Open(*c)) continue;
             int pct = -1;
-            if (!QueryBattery(d, pct)) continue;
+            bool connected = true;
+            if (!QueryBattery(d, pct, connected)) continue;
 
             DeviceStatus s;
             s.key = L"raigor:" + Hex4(vid) + L":" + Hex4(pid);
@@ -72,6 +80,7 @@ void PollRaigor(PollContext &ctx)
             if (s.kind == DeviceKind::Other) s.kind = DeviceKind::Mouse;
             s.via = L"2.4 GHz receiver";
             s.percent = pct;
+            s.connected = connected;
             s.graceSec = 1800;
             ctx.Add(s, vid, pid);
             break;

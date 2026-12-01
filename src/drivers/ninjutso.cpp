@@ -9,6 +9,8 @@
 //    and https://github.com/DrStopor/ninjutso-battery-tray. Feature report 06 (16 bytes) on
 //    FF01:0001; commands 0x13 (online), 0x12 (battery %), 0x11 (charging), value at byte 8.
 //    Verified on Ninjutso Ten Air (093A:EB01 and 093A:E020).
+//  * Sora V3 (093A:EB02 receiver, 093A:E010 USB cable): the same feature report 06 without the online
+//    command; from ferloom/Wireless-Device-Battery-Monitor (src/drivers/ninjutso.rs), untested on hardware.
 #include "drivers.h"
 
 namespace {
@@ -29,24 +31,43 @@ bool QueryTen(HidDev& d, BYTE cmd, BYTE& value) {
     return false;
 }
 
+// Mice read over feature report 06. The Sora V3 (receiver EB02, cable E010) takes the same report and
+// commands 12 / 11 but has no documented online command, so its level must be 1..100 (a request read
+// back carries 0). From ferloom/Wireless-Device-Battery-Monitor (src/drivers/ninjutso.rs, after OpenMouse's
+// ninjutso codecs of NinjaForce's client); not tried on hardware.
+struct Feature06 {
+    USHORT receiver, cable;
+    const wchar_t* key;   // key prefix, followed by the product id
+    const wchar_t* name;  // used when the collection has no product string
+    bool asksOnline;
+};
+constexpr Feature06 kFeature06[] = {
+    { 0xEB01, 0xE020, L"ninjutso-ten:", L"Ninjutso Ten / Ten Air", true },
+    { 0xEB02, 0xE010, L"ninjutso-sorav3:", L"Ninjutso Sora V3", false },
+};
+
 void PollTen(PollContext& ctx) {
     for (auto [vid, pid] : ctx.Products(0x093A)) {
-        if (pid != 0xEB01 && pid != 0xE020) continue;
+        const Feature06* m = nullptr;
+        for (const auto& f : kFeature06)
+            if (pid == f.receiver || pid == f.cable) m = &f;
+        if (!m) continue;
         for (const HidColl* c : ctx.Find(vid, pid, [](const HidColl& c) {
                  return c.page() == 0xFF01 && c.usage() == 1 && c.featLen() == 16;
              })) {
             HidDev d;
             if (!d.OpenFeatureOnly(*c)) continue;
             BYTE online = 0, percent = 0, charging = 0;
-            if (!QueryTen(d, 0x13, online) || online != 1 || !QueryTen(d, 0x12, percent) || percent > 100 ||
+            if (m->asksOnline && (!QueryTen(d, 0x13, online) || online != 1)) continue;
+            if (!QueryTen(d, 0x12, percent) || percent > 100 || (!m->asksOnline && percent == 0) ||
                 !QueryTen(d, 0x11, charging))
                 continue;
             DeviceStatus s;
-            s.key = L"ninjutso-ten:" + Hex4(pid);
+            s.key = m->key + Hex4(pid);
             s.name = HidProduct(*c);
-            if (s.name.empty()) s.name = L"Ninjutso Ten / Ten Air";
+            if (s.name.empty()) s.name = m->name;
             s.kind = DeviceKind::Mouse;
-            s.via = pid == 0xE020 ? L"USB cable" : L"2.4 GHz receiver";
+            s.via = pid == m->cable ? L"USB cable" : L"2.4 GHz receiver";
             s.percent = percent;
             s.charging = charging != 0;
             ctx.Add(s, vid, pid);

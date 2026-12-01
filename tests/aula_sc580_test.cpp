@@ -230,11 +230,11 @@ int main() {
         r[19] = (BYTE)sum;
         return r;
     };
-    auto byPoll = [&](std::vector<BYTE> reply) {
+    auto byPoll = [&](std::vector<BYTE> reply, USHORT vid = 0x3554, USHORT pid = 0xFA09) {
         PollContext c = Context({});
         HidColl rx;
-        rx.vid = 0x3554;
-        rx.pid = 0xFA09;
+        rx.vid = vid;
+        rx.pid = pid;
         rx.iface = 1;
         rx.path = L"by";
         rx.caps.UsagePage = 0xFF02;
@@ -257,6 +257,11 @@ int main() {
     ctx = byPoll(byReply(100, 0x10));
     s = Only(ctx);
     CHECK(s && s->charging && s->percent == 100);
+    current = "MCHOSE G98 V2 / G98 Pro receiver 41E4:2004: same frame, MCHOSE name";
+    ctx = byPoll(byReply(55, 0x01), 0x41E4, 0x2004);
+    s = Only(ctx);
+    CHECK(s && s->percent == 55 && s->name == L"MCHOSE wireless keyboard" && s->key == L"aula:41E4:2004");
+    CHECK(ctx.IsClaimed(0x41E4, 0x2004));
 
     if (failures) {
         std::printf("AULA SC580: %d failed checks\n", failures);
